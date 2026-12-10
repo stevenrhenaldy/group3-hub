@@ -2,6 +2,9 @@
 # published port, so it cannot be reached except through the tunnel.
 services:
   hub:
+    # Prebuilt image from GHCR (`docker compose pull`); `build: .` lets you build it locally
+    # instead with `docker compose up -d --build`.
+    image: ghcr.io/stevenrhenaldy/group3-hub:latest
     build: .
     env_file: .env
     volumes:

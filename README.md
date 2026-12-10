@@ -56,15 +56,20 @@ Tests: `pytest` (set `G3_TEST_REGISTRY` if the registry is not at `../deep-learn
    cp .env.example .env            # fill every value; generate HUB_SESSION_SECRET as described there
    chmod 600 .env
    mkdir -p data && sudo chown 1000:1000 data
-   docker compose up -d --build
+   docker compose pull hub         # the image is ghcr.io/stevenrhenaldy/group3-hub:latest
+   docker compose up -d
    docker compose logs -f hub      # wait for "Application startup complete"
    ```
    Check https://<hub-host>/healthz. It should return `{"ok": true}`.
+   If the GHCR package is private, log the VPS in once first with a classic PAT that has
+   only `read:packages`: `echo <pat> | docker login ghcr.io -u stevenrhenaldy --password-stdin`.
 8. **Backups**: run `scripts/backup.sh` from cron. The crontab line is documented at the top of
    that script. Local copies go to `backups/` (newest 14 kept). Off-site mirroring to R2 and a
    NAS happens only if `rclone` is installed and `RCLONE_R2_REMOTE` / `RCLONE_NAS_TARGET` are set.
 9. **Updating**:
-   - Hub code or Dockerfile changed: `git pull && docker compose up -d --build`.
+   - Hub code or Dockerfile changed: build and push a new image from a dev machine
+     (`docker build -t ghcr.io/stevenrhenaldy/group3-hub:latest . && docker push ghcr.io/stevenrhenaldy/group3-hub:latest`),
+     then on the VPS `git pull && docker compose pull hub && docker compose up -d`.
    - Only registry (g3) code changed: `docker compose restart hub`. Registry *data* changes
      are picked up automatically by the sync loop; g3 code is imported once per process.
 10. **Rotating secrets or revoking tokens**: change the value in `.env` (`chmod 600` again), then

@@ -3,6 +3,9 @@
 # into /data/registry at container start and puts it on PYTHONPATH.
 FROM python:3.12-slim
 
+LABEL org.opencontainers.image.source="https://github.com/stevenrhenaldy/group3-hub" \
+      org.opencontainers.image.description="Group 3 hub: tracking website and automation API"
+
 RUN apt-get update \
     && apt-get install -y --no-install-recommends git ca-certificates \
     && rm -rf /var/lib/apt/lists/*
