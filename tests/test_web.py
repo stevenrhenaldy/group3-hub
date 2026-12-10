@@ -358,3 +358,24 @@ def test_token_posts_without_valid_csrf_are_forbidden(client, conn):
     token_id = db.list_tokens(conn, "alice")[0].id
     assert client.post(f"/me/tokens/{token_id}/revoke", data={}).status_code == 403
     assert db.list_tokens(conn, "alice")[0].revoked_at is None
+
+
+def test_dashboard_ranks_top_experiments_by_cv_and_by_public_score(client, conn):
+    db.upsert_submissions(conn, [_submission(1, "bob", "bob-001-other", "[bob][bob-001-other] x")])
+    _login(client)
+    page = client.get("/").text
+    assert "Top experiments by CV" in page
+    public_card = page.split("Top experiments by public score", 1)[1].split("Latest submissions", 1)[0]
+    # bob-001-other scored 0.5 here; alice-001-base has 0.61 from the ledger; the ensemble has none.
+    assert public_card.index("alice-001-base") < public_card.index("bob-001-other")
+    assert "alice-002-ens" not in public_card
+
+
+def test_experiments_page_ranks_by_public_score(client, conn):
+    db.upsert_submissions(conn, [_submission(1, "bob", "bob-001-other", "[bob][bob-001-other] x")])
+    _login(client)
+    page = client.get("/experiments", params={"sort": "public", "owner": ""}).text
+    order = [page.index(i) for i in ("alice-001-base", "bob-001-other", "alice-002-ens")]
+    assert order == sorted(order)
+    assert 'href="?sort=cv&amp;owner="' in page  # header links keep the other filters
+    assert client.get("/experiments", params={"sort": "nonsense"}).status_code == 200

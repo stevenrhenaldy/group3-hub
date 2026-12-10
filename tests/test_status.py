@@ -41,3 +41,17 @@ def test_experiment_summaries_sorted_with_weights_flag(conn, registry):
     assert [r.cv_macro_f1 for r in rows] == sorted((r.cv_macro_f1 for r in rows), reverse=True)
     flags = {r.id: r.has_weights for r in rows}
     assert flags == {"alice-001-base": True, "bob-001-other": False, "alice-002-ens": False}
+
+
+def _summary(exp_id, cv, public):
+    return status.ExperimentSummary(
+        id=exp_id, owner="bob", kind="model", title="", cv_macro_f1=cv, public_best=public,
+        params=1, verdict="neutral", tags=[], conclusion="", has_weights=False,
+    )
+
+
+def test_ranked_by_either_score_with_ties_and_missing_scores_last():
+    rows = [_summary("a", 0.60, None), _summary("b", 0.65, 0.70), _summary("c", None, 0.73),
+            _summary("d", 0.60, 0.72), _summary("e", 0.62, 0.70)]
+    assert [r.id for r in status.ranked(rows, "cv")] == ["b", "e", "d", "a", "c"]
+    assert [r.id for r in status.ranked(rows, "public")] == ["c", "d", "b", "e", "a"]

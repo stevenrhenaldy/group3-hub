@@ -58,3 +58,44 @@
   </table>
 </div>
 {%- endmacro %}
+
+{# Top experiments ranked by one score ("cv" or "public"), showing both. #}
+{% macro leaderboard(title, rows, by) -%}
+<div class="card h-100">
+  <div class="card-header d-flex justify-content-between">
+    <span>{{ title }}</span>
+    <a href="/experiments?sort={{ by }}" class="small">all</a>
+  </div>
+  <div class="table-responsive">
+    <table class="table table-sm mb-0 align-middle">
+      <thead>
+        <tr>
+          <th class="text-end">#</th>
+          <th>Id</th>
+          <th class="text-end{% if by == 'cv' %} fw-bold{% endif %}">CV</th>
+          <th class="text-end{% if by == 'public' %} fw-bold{% endif %}">Public</th>
+          <th class="text-end">Params (M)</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for exp in rows %}
+        <tr>
+          <td class="text-end text-secondary">{{ loop.index }}</td>
+          <td>
+            <a href="/experiments/{{ exp.id }}" class="font-monospace small">{{ exp.id }}</a>
+            {{ verdict_badge(exp.verdict) }}
+          </td>
+          <td class="text-end font-monospace{% if by == 'cv' %} fw-bold{% endif %}">{{ exp.cv_macro_f1 | score }}</td>
+          <td class="text-end font-monospace{% if by == 'public' %} fw-bold{% endif %}">{{ exp.public_best | score }}</td>
+          <td class="text-end font-monospace">{{ exp.params | millions }}</td>
+        </tr>
+        {% else %}
+        <tr><td colspan="5" class="text-secondary">
+          {% if by == "public" %}No experiment has a public score yet.{% else %}No experiments yet.{% endif %}
+        </td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{%- endmacro %}

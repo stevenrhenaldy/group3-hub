@@ -21,11 +21,13 @@ GET  /dev-login        ?member= ; only when settings.dev_login (else 404). Same 
 POST /logout           CSRF-checked form; clears session; redirect "/login".
 GET  /                 dashboard (web_member): today's quota (team used / 20, extra pool,
                        per-member counts, opens_at / resets_at in Taipei time), the 10 latest
-                       submissions, the 5 best experiments by CV, sync status
+                       submissions, the 5 best experiments by CV and the 5 best by public
+                       score (status.ranked), sync status
                        (db meta registry_synced_at, registry_commit[:7], kaggle_synced_at,
                        kaggle_sync_error).
 GET  /experiments      table: id (link), owner, kind, CV, public best, params (M), verdict,
-                       tags, conclusion; query filters ?owner=&tag=&kind=; sorted by CV desc.
+                       tags, conclusion; query filters ?owner=&tag=&kind=; ranked by
+                       ?sort=cv (default) or ?sort=public, best first.
 GET  /experiments/{id} record fields, CV per user / per K (cv.json), components (ensemble),
                        weights files (weights.json), its submissions. 404 page if unknown.
 GET  /submissions      all submissions table (time Taipei, member, exp link, description,
@@ -50,6 +52,7 @@ from __future__ import annotations
 import secrets
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, Form, Query, Request
@@ -96,8 +99,14 @@ def _megabytes(value: int) -> str:
     return f"{value / 1_000_000:.1f}"
 
 
+def _merge_query(params, **updates: str) -> str:
+    """The page's query string with some parameters replaced (for sort links)."""
+    return urlencode({**dict(params), **updates})
+
+
 templates.env.filters.update(
-    taipei=_taipei, score=_score, pct=_pct, millions=_millions, megabytes=_megabytes
+    taipei=_taipei, score=_score, pct=_pct, millions=_millions, megabytes=_megabytes,
+    merge_query=_merge_query,
 )
 
 
@@ -251,13 +260,15 @@ def dashboard(
         row for row in db.list_submissions(conn, member=member)
         if row.exp_id not in snapshot.experiments and _may_answer(row, member, registry)
     ]
+    summaries = status.experiment_summaries(conn, snapshot)
     return _render(
         request,
         "dashboard.html",
         unanswered=len(unanswered),
         quota=status.quota_status(conn, snapshot.team, member, db.utcnow()),
         recent=db.list_submissions(conn, limit=10),
-        top=status.experiment_summaries(conn, snapshot)[:5],
+        top_cv=status.ranked(summaries, "cv")[:5],
+        top_public=[r for r in status.ranked(summaries, "public") if r.public_best is not None][:5],
         registry_commit=db.get_meta(conn, "registry_commit"),
         registry_synced_at=db.get_meta(conn, "registry_synced_at"),
         kaggle_sync_error=db.get_meta(conn, "kaggle_sync_error"),
@@ -270,11 +281,14 @@ def experiments_page(
     owner: str = "",
     tag: str = "",
     kind: str = "",
+    sort: str = "cv",
     conn=Depends(get_conn),
     registry: Registry = Depends(get_registry),
 ) -> HTMLResponse:
     snapshot = registry.snapshot
-    rows = status.experiment_summaries(conn, snapshot)
+    if sort not in status.RANKINGS:
+        sort = "cv"
+    rows = status.ranked(status.experiment_summaries(conn, snapshot), sort)
     if owner:
         rows = [r for r in rows if r.owner == owner]
     if kind:
@@ -289,6 +303,7 @@ def experiments_page(
         owner=owner,
         tag=tag,
         kind=kind,
+        sort=sort,
     )
 
 

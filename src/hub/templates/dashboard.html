@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "macros.html" import submissions_table, verdict_badge with context %}
+{% from "macros.html" import leaderboard, submissions_table with context %}
 {% block title %}Dashboard{% endblock %}
 {% block content %}
 {% set q = quota %}
@@ -92,42 +92,16 @@
 </div>
 
 <div class="row g-4 mb-4">
-  <div class="col-lg-8">
-    <div class="card h-100">
-      <div class="card-header d-flex justify-content-between">
-        <span>Latest submissions</span>
-        <a href="/submissions" class="small">all</a>
-      </div>
-      <div class="card-body">{{ submissions_table(recent) }}</div>
-    </div>
-  </div>
+  <div class="col-lg-6">{{ leaderboard("Top experiments by CV", top_cv, "cv") }}</div>
+  <div class="col-lg-6">{{ leaderboard("Top experiments by public score", top_public, "public") }}</div>
+</div>
 
-  <div class="col-lg-4">
-    <div class="card h-100">
-      <div class="card-header d-flex justify-content-between">
-        <span>Top experiments by CV</span>
-        <a href="/experiments" class="small">all</a>
-      </div>
-      <div class="table-responsive">
-        <table class="table table-sm mb-0 align-middle">
-          <thead><tr><th>Id</th><th class="text-end">CV</th></tr></thead>
-          <tbody>
-            {% for exp in top %}
-            <tr>
-              <td>
-                <a href="/experiments/{{ exp.id }}" class="font-monospace small">{{ exp.id }}</a>
-                {{ verdict_badge(exp.verdict) }}
-              </td>
-              <td class="text-end font-monospace">{{ exp.cv_macro_f1 | score }}</td>
-            </tr>
-            {% else %}
-            <tr><td colspan="2" class="text-secondary">No experiments yet.</td></tr>
-            {% endfor %}
-          </tbody>
-        </table>
-      </div>
-    </div>
+<div class="card mb-4">
+  <div class="card-header d-flex justify-content-between">
+    <span>Latest submissions</span>
+    <a href="/submissions" class="small">all</a>
   </div>
+  <div class="card-body">{{ submissions_table(recent) }}</div>
 </div>
 
 <div class="card">

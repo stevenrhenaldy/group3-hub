@@ -5,7 +5,7 @@
 <h1 class="h3 mb-4">Experiments</h1>
 
 <form method="get" action="/experiments" class="row g-2 align-items-end mb-4">
-  <div class="col-sm-3">
+  <div class="col-sm-2">
     <label for="owner" class="form-label small">Owner</label>
     <select id="owner" name="owner" class="form-select form-select-sm">
       <option value="">All</option>
@@ -27,7 +27,14 @@
       {% endfor %}
     </select>
   </div>
-  <div class="col-sm-3">
+  <div class="col-sm-2">
+    <label for="sort" class="form-label small">Rank by</label>
+    <select id="sort" name="sort" class="form-select form-select-sm">
+      <option value="cv"{% if sort == "cv" %} selected{% endif %}>CV macro-F1</option>
+      <option value="public"{% if sort == "public" %} selected{% endif %}>Public score</option>
+    </select>
+  </div>
+  <div class="col-sm-1 text-nowrap">
     <button type="submit" class="btn btn-sm btn-primary">Apply</button>
     <a href="/experiments" class="btn btn-sm btn-outline-secondary">Reset</a>
   </div>
@@ -37,11 +44,12 @@
   <table class="table table-sm table-hover align-middle">
     <thead>
       <tr>
+        <th class="text-end">#</th>
         <th>Id</th>
         <th>Owner</th>
         <th>Kind</th>
-        <th class="text-end">CV macro-F1</th>
-        <th class="text-end">Public best</th>
+        <th class="text-end"><a href="?{{ request.query_params | merge_query(sort='cv') }}">CV macro-F1{% if sort == "cv" %} ▼{% endif %}</a></th>
+        <th class="text-end"><a href="?{{ request.query_params | merge_query(sort='public') }}">Public best{% if sort == "public" %} ▼{% endif %}</a></th>
         <th class="text-end">Params (M)</th>
         <th>Verdict</th>
         <th>Tags</th>
@@ -51,6 +59,7 @@
     <tbody>
       {% for exp in rows %}
       <tr>
+        <td class="text-end text-secondary">{{ loop.index }}</td>
         <td><a href="/experiments/{{ exp.id }}" class="font-monospace">{{ exp.id }}</a></td>
         <td>{{ exp.owner }}</td>
         <td>{{ exp.kind }}</td>
@@ -66,7 +75,7 @@
         <td class="small">{{ exp.conclusion }}</td>
       </tr>
       {% else %}
-      <tr><td colspan="9" class="text-secondary">No experiments match.</td></tr>
+      <tr><td colspan="10" class="text-secondary">No experiments match.</td></tr>
       {% endfor %}
     </tbody>
   </table>

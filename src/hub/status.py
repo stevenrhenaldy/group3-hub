@@ -109,5 +109,18 @@ def experiment_summaries(conn: sqlite3.Connection, snapshot: Snapshot) -> list[E
         )
         for exp_id, exp in snapshot.experiments.items()
     ]
-    rows.sort(key=lambda r: (r.cv_macro_f1 is None, -(r.cv_macro_f1 or 0.0), r.id))
-    return rows
+    return ranked(rows, "cv")
+
+
+RANKINGS = {"cv": ("cv_macro_f1", "public_best"), "public": ("public_best", "cv_macro_f1")}
+
+
+def ranked(rows: list[ExperimentSummary], by: str) -> list[ExperimentSummary]:
+    """Best first by "cv" or "public" score; ties broken by the other score; no score last."""
+    first, second = RANKINGS[by]
+
+    def key(row: ExperimentSummary) -> tuple:
+        a, b = getattr(row, first), getattr(row, second)
+        return (a is None, -(a or 0.0), b is None, -(b or 0.0), row.id)
+
+    return sorted(rows, key=key)
