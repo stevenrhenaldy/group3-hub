@@ -4,6 +4,14 @@
 {% block content %}
 <h1 class="h3 mb-4">Submissions</h1>
 
+{% if to_answer %}
+<div class="alert alert-info small">
+  Some submissions could not be linked to an experiment: no <code>[member][exp-id]</code> description,
+  and their labels match no merged bundle. If you submitted one, pick the experiment it came from
+  (use its public score to recognise it).
+</div>
+{% endif %}
+
 <form method="get" action="/submissions" class="row g-2 align-items-end mb-4">
   <div class="col-sm-3">
     <label for="member" class="form-label small">Member</label>
@@ -20,6 +28,6 @@
 </form>
 
 <div class="card">
-  <div class="card-body">{{ submissions_table(rows) }}</div>
+  <div class="card-body">{{ submissions_table(rows, to_answer, choices) }}</div>
 </div>
 {% endblock %}

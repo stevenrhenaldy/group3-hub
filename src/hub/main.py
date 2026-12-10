@@ -43,9 +43,7 @@ def _sync_kaggle(app: FastAPI) -> None:
     conn = db.connect(settings.database_path)
     try:
         try:
-            kaggle_sync.sync_submissions(
-                conn, app.state.kaggle, app.state.registry.snapshot, settings.kaggle_username
-            )
+            kaggle_sync.sync_submissions(conn, app.state.kaggle, app.state.registry.snapshot)
         except Exception as exc:
             db.set_meta(conn, "kaggle_sync_error", f"{type(exc).__name__}: {exc}")
             raise
@@ -115,7 +113,7 @@ def create_app(
     app.state.registry = registry or Registry(settings)
     app.state.storage = storage or Storage(settings)
     app.state.kaggle = kaggle or KaggleClient(settings)
-    app.state.submit_lock = threading.Lock()  # serialises quota check + Kaggle submit
+    app.state.submit_lock = threading.Lock()  # serialises Kaggle sync + quota decision
 
     app.add_middleware(
         SessionMiddleware,

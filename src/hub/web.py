@@ -29,7 +29,12 @@ GET  /experiments      table: id (link), owner, kind, CV, public best, params (M
 GET  /experiments/{id} record fields, CV per user / per K (cv.json), components (ensemble),
                        weights files (weights.json), its submissions. 404 page if unknown.
 GET  /submissions      all submissions table (time Taipei, member, exp link, description,
-                       status, public score); ?member= filter.
+                       status, public score); ?member= filter. Rows that
+                       kaggle_sync.needs_experiment and that the viewer submitted (any row for
+                       an admin) get a "which experiment?" form.
+POST /submissions/{ref}/experiment   CSRF-checked form field exp_id (a merged experiment):
+                       db.record_claim + link the row now (kaggle_sync.link_by_claim);
+                       403 page unless allowed as above; redirect /submissions.
 GET  /me               member's tokens (prefix, created, last used, revoked) + "Create token"
                        form + revoke buttons; setup snippet for ~/.config/g3/env.
 POST /me/tokens        CSRF-checked; auth.issue_token; render /me with the raw token shown
@@ -53,7 +58,7 @@ from fastapi.templating import Jinja2Templates
 from jinja2 import pass_context
 from jinja2.runtime import Context
 
-from hub import auth, db, status
+from hub import auth, db, kaggle_sync, status
 from hub.config import Settings
 from hub.deps import get_conn, get_registry, get_settings, optional_web_member, web_member
 from hub.registry import Registry
@@ -127,6 +132,23 @@ def _log_in(request: Request, member: str) -> None:
 
 def _team_members(registry: Registry) -> list[str]:
     return [m.name for m in registry.snapshot.team.members]
+
+
+def _may_answer(row: db.SubmissionRow, member: str, registry: Registry) -> bool:
+    """The submitter, or an admin, may say which experiment a submission is."""
+    snapshot = registry.snapshot
+    return kaggle_sync.needs_experiment(row, snapshot) and (
+        row.member == member or snapshot.team.is_admin(member)
+    )
+
+
+def _to_answer(rows: list[db.SubmissionRow], member: str, registry: Registry) -> set[int]:
+    return {row.kaggle_ref for row in rows if _may_answer(row, member, registry)}
+
+
+def _experiment_choices(registry: Registry, member: str) -> list[str]:
+    """Merged experiment ids, the member's own first."""
+    return sorted(registry.snapshot.experiments, key=lambda exp_id: (exp_id.split("-", 1)[0] != member, exp_id))
 
 
 # ----------------------------------------------------------------- login / logout
@@ -225,9 +247,14 @@ def dashboard(
     registry: Registry = Depends(get_registry),
 ) -> HTMLResponse:
     snapshot = registry.snapshot
+    unanswered = [
+        row for row in db.list_submissions(conn, member=member)
+        if row.exp_id not in snapshot.experiments and _may_answer(row, member, registry)
+    ]
     return _render(
         request,
         "dashboard.html",
+        unanswered=len(unanswered),
         quota=status.quota_status(conn, snapshot.team, member, db.utcnow()),
         recent=db.list_submissions(conn, limit=10),
         top=status.experiment_summaries(conn, snapshot)[:5],
@@ -286,20 +313,49 @@ def experiment_page(
     )
 
 
-@router.get("/submissions", dependencies=[Depends(web_member)])
+@router.get("/submissions")
 def submissions_page(
     request: Request,
     member: str = "",
+    viewer: str = Depends(web_member),
     conn=Depends(get_conn),
     registry: Registry = Depends(get_registry),
 ) -> HTMLResponse:
+    rows = db.list_submissions(conn, member=member or None)
     return _render(
         request,
         "submissions.html",
-        rows=db.list_submissions(conn, member=member or None),
+        rows=rows,
+        to_answer=_to_answer(rows, viewer, registry),
+        choices=_experiment_choices(registry, viewer),
         members=_team_members(registry),
         selected=member,
     )
+
+
+@router.post("/submissions/{kaggle_ref}/experiment")
+def answer_experiment(
+    request: Request,
+    kaggle_ref: int,
+    exp_id: str = Form(""),
+    csrf: str = Form(""),
+    member: str = Depends(web_member),
+    conn=Depends(get_conn),
+    registry: Registry = Depends(get_registry),
+) -> Response:
+    if not auth.csrf_ok(request.session, csrf):
+        return _error_page(request, 403, "Form expired", "Please reload the page and try again.")
+    snapshot = registry.snapshot
+    row = db.get_submission(conn, kaggle_ref)
+    if row is None or not _may_answer(row, member, registry):
+        return _error_page(request, 403, "Not yours to answer",
+                           "Only the member who submitted it (or an admin) can say which experiment it is.")
+    if exp_id not in snapshot.experiments:
+        return _error_page(request, 400, "Unknown experiment",
+                           f"{exp_id or 'Nothing'} is not a merged experiment. Merge its bundle first.")
+    db.record_claim(conn, kaggle_ref, exp_id, member)
+    db.upsert_submissions(conn, [kaggle_sync.link_by_claim(row, snapshot, exp_id)])
+    return RedirectResponse("/submissions", status_code=303)
 
 
 @router.get("/me")

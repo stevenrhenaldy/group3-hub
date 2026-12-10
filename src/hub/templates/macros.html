@@ -5,7 +5,7 @@
   <span class="badge bg-{{ colours[verdict] }}">{{ verdict }}</span>
 {%- endmacro %}
 
-{% macro submissions_table(rows) -%}
+{% macro submissions_table(rows, to_answer=(), choices=()) -%}
 <div class="table-responsive">
   <table class="table table-sm table-hover align-middle mb-0">
     <thead>
@@ -26,7 +26,26 @@
         <td>
           {% if row.exp_id %}
           <a href="/experiments/{{ row.exp_id }}" class="font-monospace">{{ row.exp_id }}</a>
-          {% else %}-{% endif %}
+          {% if row.linked_by == "content" %}
+          <span class="badge text-bg-light border" title="No [member][exp-id] description: found by comparing the submitted labels with every bundle's test logits">
+            matched by labels {{ "%.2f" | format(row.agreement * 100) }}%</span>
+          {% elif row.linked_by == "member" %}
+          <span class="badge text-bg-light border" title="Chosen by the submitter on this page">answered by member</span>
+          {% endif %}
+          {% elif row.kaggle_ref not in to_answer %}-{% endif %}
+          {% if row.kaggle_ref in to_answer %}
+          <form method="post" action="/submissions/{{ row.kaggle_ref }}/experiment" class="d-flex gap-1 mt-1">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <select name="exp_id" class="form-select form-select-sm" required
+                    aria-label="Experiment of the submission that scored {{ row.public_score | score }}">
+              <option value="">Which experiment scored {{ row.public_score | score }}?</option>
+              {% for exp_id in choices %}
+              <option{% if exp_id == row.exp_id %} selected{% endif %}>{{ exp_id }}</option>
+              {% endfor %}
+            </select>
+            <button type="submit" class="btn btn-sm btn-outline-primary">Save</button>
+          </form>
+          {% endif %}
         </td>
         <td class="small">{{ row.description }}</td>
         <td>{{ row.status }}</td>

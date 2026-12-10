@@ -175,24 +175,24 @@ def test_download_unknown_experiment(client, alice_token):
 
 
 def test_submit_unknown_experiment(client, alice_token, registry):
-    body = _submit_body(registry, exp_id="alice-999-nope")
+    body = _submit_body(registry, exp_id="alice-999-nope", dry_run=True)
     response = client.post("/api/v1/submissions", json=body, headers=bearer(alice_token))
     assert response.status_code == 404
 
 
 def test_submit_wrong_test_sha_is_conflict(client, alice_token):
-    body = {"exp_id": ALICE_MODEL, "message": "x", "test_sha256": "0" * 64}
+    body = {"exp_id": ALICE_MODEL, "message": "x", "test_sha256": "0" * 64, "dry_run": True}
     response = client.post("/api/v1/submissions", json=body, headers=bearer(alice_token))
     assert response.status_code == 409
 
 
 def test_submit_rejects_long_message(client, alice_token, registry):
-    body = _submit_body(registry, message="x" * 201)
+    body = _submit_body(registry, message="x" * 201, dry_run=True)
     response = client.post("/api/v1/submissions", json=body, headers=bearer(alice_token))
     assert response.status_code == 422
 
 
-def test_dry_run_returns_decision_without_submitting(client, alice_token, registry, fake_kaggle):
+def test_check_returns_decision_and_description(client, alice_token, registry):
     body = _submit_body(registry, dry_run=True)
     response = client.post("/api/v1/submissions", json=body, headers=bearer(alice_token))
     assert response.status_code == 200
@@ -202,29 +202,16 @@ def test_dry_run_returns_decision_without_submitting(client, alice_token, regist
     assert out["decision"]["allowed"] is True
     assert len(out["predicted_counts"]) == 5
     assert sum(out["predicted_counts"]) == 2619
-    assert fake_kaggle.submitted == []
 
 
-def test_real_submit_uploads_csv_and_attributes_it(client, alice_token, registry, fake_kaggle, conn):
-    body = _submit_body(registry)
-    response = client.post("/api/v1/submissions", json=body, headers=bearer(alice_token))
-    assert response.status_code == 200
-    out = response.json()
-    assert out["submitted"] is True
-    assert out["description"].startswith(f"[alice][{ALICE_MODEL}] ")
-
-    [sent] = fake_kaggle.submitted
-    assert sent["file_name"] == "3_submission.csv"
-    assert sent["competition"] == registry.snapshot.team.competition
-    assert len(sent["csv"].splitlines()) == 2620  # header + 2619 test rows
-    assert sent["description"] == out["description"]
-
-    # The fresh sync after submitting attributes the new Kaggle entry to alice.
-    mine = [r for r in db.list_submissions(conn, exp_id=ALICE_MODEL) if r.member == "alice"]
-    assert len(mine) == 1
+def test_hub_never_submits_and_tells_old_clients_to_update(client, alice_token, registry, fake_kaggle):
+    response = client.post("/api/v1/submissions", json=_submit_body(registry), headers=bearer(alice_token))
+    assert response.status_code == 410
+    assert "own Kaggle account" in response.json()["detail"]
+    assert fake_kaggle.submissions == []
 
 
-def test_dry_run_reports_refusal_instead_of_failing(client, alice_token, registry, fake_kaggle):
+def test_check_reports_refusal_instead_of_failing(client, alice_token, registry, fake_kaggle):
     day_start = kaggle_day_start(datetime.now(timezone.utc))
     for _ in range(20):  # team_daily = 20: fill today's team limit
         fake_kaggle.add("bobk", f"[bob][{BOB_MODEL}] filler", when=day_start)
@@ -233,26 +220,22 @@ def test_dry_run_reports_refusal_instead_of_failing(client, alice_token, registr
     response = client.post("/api/v1/submissions", json=body, headers=bearer(alice_token))
     assert response.status_code == 200
     out = response.json()
-    assert out["submitted"] is False
     assert out["decision"]["allowed"] is False
     assert "team limit" in out["decision"]["reason"]
-    assert fake_kaggle.submitted == []
 
 
-def test_submit_refused_when_team_quota_is_full(client, alice_token, registry, fake_kaggle):
-    day_start = kaggle_day_start(datetime.now(timezone.utc))
-    for _ in range(20):  # team_daily = 20: fill today's team limit
-        fake_kaggle.add("bobk", f"[bob][{BOB_MODEL}] filler", when=day_start)
-
-    response = client.post("/api/v1/submissions", json=_submit_body(registry), headers=bearer(alice_token))
-    assert response.status_code == 429
-    assert "team limit reached" in response.json()["detail"]
-    assert fake_kaggle.submitted == []
+def test_check_counts_submissions_made_outside_g3(client, alice_token, registry, fake_kaggle):
+    """The quota sees every team submission, also those uploaded on the Kaggle website."""
+    fake_kaggle.add(HUB_KAGGLE_USER, "uploaded by hand")
+    out = client.post("/api/v1/submissions", json=_submit_body(registry, dry_run=True),
+                      headers=bearer(alice_token)).json()
+    assert out["decision"]["per_member"]["alice"] == 1
 
 
 def test_kaggle_failure_is_503(client, alice_token, registry, fake_kaggle):
     fake_kaggle.fail_with = RuntimeError("Kaggle is down")
-    response = client.post("/api/v1/submissions", json=_submit_body(registry), headers=bearer(alice_token))
+    body = _submit_body(registry, dry_run=True)
+    response = client.post("/api/v1/submissions", json=body, headers=bearer(alice_token))
     assert response.status_code == 503
     assert response.json()["detail"] == "Kaggle error: Kaggle is down"
 
@@ -289,10 +272,10 @@ def _alice_used_her_share(fake_kaggle, when):
 
 def test_over_share_is_refused_without_force(client, alice_token, registry, fake_kaggle, morning):
     _alice_used_her_share(fake_kaggle, morning)
-    response = client.post("/api/v1/submissions", json=_submit_body(registry), headers=bearer(alice_token))
-    assert response.status_code == 429
-    assert "one extra-pool slot" in response.json()["detail"]
-    assert fake_kaggle.submitted == []
+    body = _submit_body(registry, dry_run=True)
+    decision = client.post("/api/v1/submissions", json=body, headers=bearer(alice_token)).json()["decision"]
+    assert decision["allowed"] is False
+    assert "one extra-pool slot" in decision["reason"]
 
 
 def test_force_dry_run_reports_forced_decision(client, alice_token, registry, fake_kaggle, morning):
@@ -303,18 +286,6 @@ def test_force_dry_run_reports_forced_decision(client, alice_token, registry, fa
     assert out["decision"]["forced"] is True
     assert out["decision"]["reason"].startswith("forced: ")
     assert out["description"] == f"[alice][{ALICE_MODEL}] (forced) first try"
-    assert fake_kaggle.submitted == []
-
-
-def test_force_submits_marked_and_still_attributed(client, alice_token, registry, fake_kaggle, conn, morning):
-    _alice_used_her_share(fake_kaggle, morning)
-    body = _submit_body(registry, force=True)
-    response = client.post("/api/v1/submissions", json=body, headers=bearer(alice_token))
-    assert response.status_code == 200
-    [sent] = fake_kaggle.submitted
-    assert sent["description"] == f"[alice][{ALICE_MODEL}] (forced) first try"
-    mine = [r for r in db.list_submissions(conn, exp_id=ALICE_MODEL) if r.member == "alice"]
-    assert len(mine) == 4
 
 
 def test_force_is_a_no_op_when_allowed_anyway(client, alice_token, registry, fake_kaggle, morning):
@@ -327,8 +298,7 @@ def test_force_is_a_no_op_when_allowed_anyway(client, alice_token, registry, fak
 def test_force_never_exceeds_the_team_limit(client, alice_token, registry, fake_kaggle, morning):
     for _ in range(20):
         fake_kaggle.add("bobk", f"[bob][{BOB_MODEL}] filler", when=morning)
-    body = _submit_body(registry, force=True)
-    response = client.post("/api/v1/submissions", json=body, headers=bearer(alice_token))
-    assert response.status_code == 429
-    assert "team limit reached" in response.json()["detail"]
-    assert fake_kaggle.submitted == []
+    body = _submit_body(registry, dry_run=True, force=True)
+    decision = client.post("/api/v1/submissions", json=body, headers=bearer(alice_token)).json()["decision"]
+    assert decision["allowed"] is False
+    assert "team limit reached" in decision["reason"]

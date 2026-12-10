@@ -2,7 +2,9 @@
 
 Tracking website and automation API for the Group 3 results registry (private repo
 `stevenrhenaldy/deep-learning-final-group-3`). It is the only place holding the Cloudflare R2
-and Kaggle credentials; members use a personal token and never handle those keys.
+credentials; members use a personal token and never handle those keys. Members submit to
+Kaggle with their own accounts after the hub's quota check; the hub only reads the team's
+submissions and links each one to its experiment.
 Design and data model: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Local development
@@ -51,9 +53,10 @@ published on loopback only. The image is `ghcr.io/stevenrhenaldy/group3-hub` (`l
 3. **Registry PAT**: fine-grained personal access token, resource owner `stevenrhenaldy`,
    repository access *only* `deep-learning-final-group-3`, permission *Contents: Read-only*.
    Also store it as the `REGISTRY_READ_TOKEN` repository secret of this repo (used by CI).
-4. **Kaggle**: log in as the account that will submit, go to kaggle.com → Settings → API →
-   *Generate New Token*. `HUB_KAGGLE_KEY` takes that token (`KGAT_…`) or the legacy key from
-   `kaggle.json`; `HUB_KAGGLE_USERNAME` is the same account's username.
+4. **Kaggle** (read-only use: list the team's submissions, download their files): log in as
+   any account in the team, go to kaggle.com → Settings → API → *Generate New Token*.
+   `HUB_KAGGLE_KEY` takes that token (`KGAT_…`) or the legacy key from `kaggle.json`;
+   `HUB_KAGGLE_USERNAME` is the same account's username.
 5. **Cloudflare DNS + WAF**: a *proxied* (orange cloud) record for `<hub-host>` pointing at the
    VPS, and Security → WAF → custom rule
    `(http.host eq "<hub-host>" and ip.src.country ne "TW")`, action *Block*.

@@ -5,20 +5,21 @@ from tests.conftest import HUB_KAGGLE_USER
 
 
 def _sync(conn, registry, fake_kaggle):
-    kaggle_sync.sync_submissions(conn, fake_kaggle, registry.snapshot, HUB_KAGGLE_USER)
+    kaggle_sync.sync_submissions(conn, fake_kaggle, registry.snapshot)
 
 
 def test_quota_counts_today_per_member(conn, registry, fake_kaggle):
     now = datetime.now(timezone.utc)
     fake_kaggle.add("bobk", "[bob][bob-001-other] try", when=now)
-    fake_kaggle.add(HUB_KAGGLE_USER, "[bob][bob-001-other] via hub", when=now)
+    # Counted for whoever submitted it (alice's account), whatever the prefix says.
+    fake_kaggle.add(HUB_KAGGLE_USER, "[bob][bob-001-other] from alice's account", when=now)
     fake_kaggle.add("stranger", "manual", when=now)
     fake_kaggle.add("bobk", "errored", status="ERROR", when=now)
     fake_kaggle.add("bobk", "yesterday", when=now - timedelta(days=2))
     _sync(conn, registry, fake_kaggle)
 
     q = status.quota_status(conn, registry.snapshot.team, "bob", now)
-    assert q.per_member == {"alice": 0, "bob": 2}
+    assert q.per_member == {"alice": 1, "bob": 1}
     assert q.unattributed == 1
     assert q.team_used == 3
     assert q.synced_at is not None

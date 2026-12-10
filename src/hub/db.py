@@ -4,7 +4,8 @@ Public interface (implement exactly; all functions take an open connection):
 
     connect(path) -> sqlite3.Connection        row_factory=sqlite3.Row, WAL, foreign_keys ON,
                                                check_same_thread=False, parent dir created
-    init_db(conn) -> None                      executes SCHEMA (idempotent)
+    init_db(conn) -> None                      executes SCHEMA and adds columns that older
+                                               databases lack (idempotent)
 
     insert_token(conn, member, token_hash, prefix) -> int          returns the new row id
     member_for_token_hash(conn, token_hash) -> str | None           only non-revoked tokens;
@@ -17,6 +18,15 @@ Public interface (implement exactly; all functions take an open connection):
                                          -> list[SubmissionRow]     newest first
     best_public_scores(conn) -> dict[str, float]                    max public_score per exp_id
                                                                     (exp_id not NULL, score not NULL)
+
+    record_submission_file(conn, kaggle_ref, labels, error) -> None one downloaded submission file:
+                                                                    labels (digits) or why not
+    submission_files(conn) -> dict[int, str | None]                 kaggle_ref -> labels (None if
+                                                                    the file was unusable)
+    get_submission(conn, kaggle_ref) -> SubmissionRow | None
+    record_claim(conn, kaggle_ref, exp_id, member) -> None          a member's answer to "which
+                                                                    experiment is this?"
+    submission_claims(conn) -> dict[int, str]                       kaggle_ref -> exp_id
 
     record_weight(conn, row) -> None            insert, ignore if key exists
     list_weights(conn, exp_id) -> list[WeightRow]                   ordered by name
@@ -57,10 +67,28 @@ CREATE TABLE IF NOT EXISTS submissions (
     description  TEXT NOT NULL,
     file_name    TEXT NOT NULL,
     status       TEXT NOT NULL,
-    public_score REAL
+    public_score REAL,
+    linked_by    TEXT,   -- how exp_id was found: prefix / ledger / content / member (NULL: not linked)
+    agreement    REAL    -- for content: share of test labels equal to the bundle's argmax
 );
 CREATE INDEX IF NOT EXISTS submissions_time ON submissions(submitted_at);
 CREATE INDEX IF NOT EXISTS submissions_exp ON submissions(exp_id);
+
+-- Labels of submission files downloaded from Kaggle to find their experiment by content.
+CREATE TABLE IF NOT EXISTS submission_files (
+    kaggle_ref INTEGER PRIMARY KEY,
+    labels     TEXT,     -- one digit per test file, in sample_submission order
+    error      TEXT,     -- why the file could not be used (then labels is NULL)
+    fetched_at TEXT NOT NULL
+);
+
+-- Members' answers for submissions nothing else could link to an experiment.
+CREATE TABLE IF NOT EXISTS submission_claims (
+    kaggle_ref INTEGER PRIMARY KEY,
+    exp_id     TEXT NOT NULL,
+    member     TEXT NOT NULL,   -- who answered
+    claimed_at TEXT NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS weight_uploads (
     key          TEXT PRIMARY KEY,
@@ -100,6 +128,8 @@ class SubmissionRow:
     file_name: str
     status: str  # PENDING / COMPLETE / ERROR
     public_score: float | None
+    linked_by: str | None = None  # how exp_id was found: "prefix", "ledger", "content", "member"
+    agreement: float | None = None  # content links only: share of labels equal to the bundle's
 
 
 @dataclass(frozen=True)
@@ -146,6 +176,8 @@ def _submission(row: sqlite3.Row) -> SubmissionRow:
         file_name=row["file_name"],
         status=row["status"],
         public_score=row["public_score"],
+        linked_by=row["linked_by"],
+        agreement=row["agreement"],
     )
 
 
@@ -170,8 +202,20 @@ def connect(path: Path) -> sqlite3.Connection:
     return conn
 
 
+# Columns added after the first release: (table, column, declaration).
+_ADDED_COLUMNS = [
+    ("submissions", "linked_by", "TEXT"),
+    ("submissions", "agreement", "REAL"),
+]
+
+
 def init_db(conn: sqlite3.Connection) -> None:
     conn.executescript(SCHEMA)
+    for table, column, declaration in _ADDED_COLUMNS:
+        existing = {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}
+        if column not in existing:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {declaration}")
+    conn.commit()
 
 
 def insert_token(conn: sqlite3.Connection, member: str, token_hash: str, prefix: str) -> int:
@@ -228,15 +272,19 @@ def upsert_submissions(conn: sqlite3.Connection, rows: Iterable[SubmissionRow]) 
             "file_name": row.file_name,
             "status": row.status,
             "public_score": row.public_score,
+            "linked_by": row.linked_by,
+            "agreement": row.agreement,
         }
         for row in rows
     ]
     conn.executemany(
         """
         INSERT INTO submissions (kaggle_ref, submitted_at, kaggle_user, member, exp_id,
-                                 description, file_name, status, public_score)
+                                 description, file_name, status, public_score,
+                                 linked_by, agreement)
         VALUES (:kaggle_ref, :submitted_at, :kaggle_user, :member, :exp_id,
-                :description, :file_name, :status, :public_score)
+                :description, :file_name, :status, :public_score,
+                :linked_by, :agreement)
         ON CONFLICT(kaggle_ref) DO UPDATE SET
             submitted_at = excluded.submitted_at,
             kaggle_user  = excluded.kaggle_user,
@@ -245,7 +293,9 @@ def upsert_submissions(conn: sqlite3.Connection, rows: Iterable[SubmissionRow]) 
             description  = excluded.description,
             file_name    = excluded.file_name,
             status       = excluded.status,
-            public_score = excluded.public_score
+            public_score = excluded.public_score,
+            linked_by    = excluded.linked_by,
+            agreement    = excluded.agreement
         """,
         params,
     )
@@ -294,6 +344,47 @@ def best_public_scores(conn: sqlite3.Connection) -> dict[str, float]:
         """
     ).fetchall()
     return {row["exp_id"]: row["best"] for row in rows}
+
+
+def record_submission_file(
+    conn: sqlite3.Connection, kaggle_ref: int, labels: str | None, error: str | None
+) -> None:
+    conn.execute(
+        """
+        INSERT INTO submission_files (kaggle_ref, labels, error, fetched_at) VALUES (?, ?, ?, ?)
+        ON CONFLICT(kaggle_ref) DO UPDATE SET
+            labels = excluded.labels, error = excluded.error, fetched_at = excluded.fetched_at
+        """,
+        (kaggle_ref, labels, error, to_iso(utcnow())),
+    )
+    conn.commit()
+
+
+def submission_files(conn: sqlite3.Connection) -> dict[int, str | None]:
+    rows = conn.execute("SELECT kaggle_ref, labels FROM submission_files").fetchall()
+    return {row["kaggle_ref"]: row["labels"] for row in rows}
+
+
+def record_claim(conn: sqlite3.Connection, kaggle_ref: int, exp_id: str, member: str) -> None:
+    conn.execute(
+        """
+        INSERT INTO submission_claims (kaggle_ref, exp_id, member, claimed_at) VALUES (?, ?, ?, ?)
+        ON CONFLICT(kaggle_ref) DO UPDATE SET
+            exp_id = excluded.exp_id, member = excluded.member, claimed_at = excluded.claimed_at
+        """,
+        (kaggle_ref, exp_id, member, to_iso(utcnow())),
+    )
+    conn.commit()
+
+
+def submission_claims(conn: sqlite3.Connection) -> dict[int, str]:
+    rows = conn.execute("SELECT kaggle_ref, exp_id FROM submission_claims").fetchall()
+    return {row["kaggle_ref"]: row["exp_id"] for row in rows}
+
+
+def get_submission(conn: sqlite3.Connection, kaggle_ref: int) -> SubmissionRow | None:
+    row = conn.execute("SELECT * FROM submissions WHERE kaggle_ref = ?", (kaggle_ref,)).fetchone()
+    return _submission(row) if row else None
 
 
 def record_weight(conn: sqlite3.Connection, row: WeightRow) -> None:

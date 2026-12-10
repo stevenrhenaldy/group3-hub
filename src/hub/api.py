@@ -12,7 +12,7 @@ GET  /api/v1/quota                    -> QuotaOut: the fields of status.quota_st
 GET  /api/v1/experiments              -> list[ExperimentOut]: status.experiment_summaries(conn, snapshot)
 GET  /api/v1/submissions?limit=50     -> list[SubmissionOut] (limit 1..500)
        SubmissionOut: {kaggle_ref, submitted_at, member, exp_id, description, file_name,
-                       status, public_score}
+                       status, public_score, linked_by, agreement}
 POST /api/v1/weights/presign          body PresignIn {exp_id, filename, sha256, bytes}
        400: exp_id not matching g3.bundle.EXP_ID_RE, bad filename/sha256/bytes (storage regexes,
             0 < bytes <= storage.MAX_BYTES)
@@ -34,24 +34,24 @@ GET  /api/v1/experiments/{exp_id}/weights
 POST /api/v1/submissions              body SubmitIn {exp_id, message (1..200 chars),
                                                      test_sha256, dry_run: bool = False,
                                                      force: bool = False}
+       The quota check `g3 submit` runs before it submits with the member's own Kaggle CLI.
+       The hub never submits: dry_run false -> 410 telling the caller to update g3.
        force: go past the caller's daily share before the open time (never the team limit);
        a forced submission's description reads "[member][exp_id] (forced) message".
-       Steps 1-6 of docs/ARCHITECTURE.md "Submission rules". Use
-       request.app.state.submit_lock (threading.Lock) around steps 4-6. Kaggle failures -> 503
-       with the error text. Team without team_id -> 503.
-       -> SubmitOut {submitted: bool, description: str, decision: QuotaOut,
-                     predicted_counts: list[int] (bincount of labels, length 5)}
+       Steps 1-5 of docs/ARCHITECTURE.md "Submission rules". Use
+       request.app.state.submit_lock (threading.Lock) around step 4. Kaggle failures -> 503
+       with the error text.
+       -> SubmitOut {submitted: false, description: str (what to submit with),
+                     decision: QuotaOut, predicted_counts: list[int] (bincount, length 5)}
 """
 
 from __future__ import annotations
 
 import sqlite3
-import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import asdict
 from datetime import datetime
-from pathlib import Path
 from typing import Annotated
 
 import numpy as np
@@ -61,8 +61,7 @@ from g3.data import N_CLASSES
 from pydantic import BaseModel, Field
 
 from hub import db, kaggle_sync, status, storage
-from hub.config import Settings
-from hub.deps import api_member, get_conn, get_kaggle, get_registry, get_settings, get_storage
+from hub.deps import api_member, get_conn, get_kaggle, get_registry, get_storage
 from hub.kaggle_sync import KaggleClient
 from hub.registry import Registry
 from hub.storage import Storage
@@ -75,7 +74,6 @@ Conn = Annotated[sqlite3.Connection, Depends(get_conn)]
 RegistryDep = Annotated[Registry, Depends(get_registry)]
 StorageDep = Annotated[Storage, Depends(get_storage)]
 KaggleDep = Annotated[KaggleClient, Depends(get_kaggle)]
-SettingsDep = Annotated[Settings, Depends(get_settings)]
 
 
 # --------------------------------------------------------------------------- models
@@ -125,6 +123,8 @@ class SubmissionOut(BaseModel):
     file_name: str
     status: str
     public_score: float | None
+    linked_by: str | None  # how the experiment was found: prefix / ledger / content
+    agreement: float | None  # content links: share of test labels equal to the bundle's
 
 
 class PresignIn(BaseModel):
@@ -167,13 +167,13 @@ class SubmitIn(BaseModel):
     exp_id: str
     message: str = Field(min_length=1, max_length=200)
     test_sha256: str
-    dry_run: bool = False
+    dry_run: bool = False  # must be true: the hub only checks, members submit themselves
     force: bool = False  # take a slot beyond the daily share before the open time
 
 
 class SubmitOut(BaseModel):
-    submitted: bool
-    description: str
+    submitted: bool  # always false: the member's g3 submits with their own Kaggle account
+    description: str  # the Kaggle description to submit with
     decision: QuotaOut
     predicted_counts: list[int]  # how many test images are predicted as each class
 
@@ -229,9 +229,9 @@ def _model_ids(registry: Registry, exp_id: str) -> list[str]:
     return [component.id for component in exp.record.components]
 
 
-def _sync_mirror(conn: sqlite3.Connection, kaggle: KaggleClient, registry: Registry, hub_user: str) -> None:
+def _sync_mirror(conn: sqlite3.Connection, kaggle: KaggleClient, registry: Registry) -> None:
     with _kaggle_errors():
-        kaggle_sync.sync_submissions(conn, kaggle, registry.snapshot, hub_user)
+        kaggle_sync.sync_submissions(conn, kaggle, registry.snapshot)
 
 
 # --------------------------------------------------------------------------- read routes
@@ -317,15 +317,21 @@ def experiment_weights(exp_id: str, registry: RegistryDep, store: StorageDep) ->
 
 
 @router.post("/submissions", dependencies=AUTH)
-def submit(
+def check_submission(
     body: SubmitIn,
     request: Request,
     member: Member,
     conn: Conn,
     registry: RegistryDep,
     kaggle: KaggleDep,
-    settings: SettingsDep,
 ) -> SubmitOut:
+    """Check a submission against the bundle rules and today's quota; never submits."""
+    if not body.dry_run:
+        raise HTTPException(
+            410,
+            detail="The hub no longer submits to Kaggle. Update g3 (git pull in the registry) and run "
+            "g3 submit again: it submits with your own Kaggle account.",
+        )
     snapshot = registry.snapshot
     exp = snapshot.experiments.get(body.exp_id)
     if exp is None:
@@ -335,32 +341,17 @@ def submit(
     report = registry.validate(body.exp_id)
     if not report.ok:
         raise HTTPException(422, detail="Bundle is invalid: " + "; ".join(report.errors))
-    team = snapshot.team
-    if team.team_id is None:
-        raise HTTPException(503, detail="team.yaml has no team_id, so the submission file cannot be named.")
 
     logits = registry.test_logits(body.exp_id)
     predicted_counts = np.bincount(logits.argmax(axis=1), minlength=N_CLASSES).tolist()
 
-    with request.app.state.submit_lock:
-        _sync_mirror(conn, kaggle, registry, settings.kaggle_username)
-        decision = status.quota_status(conn, team, member, db.utcnow(), force=body.force)
-        forced = " (forced)" if decision.forced else ""
-        description = f"[{member}][{body.exp_id}]{forced} {body.message}"
-        # A dry run reports the decision either way; only a real submission is refused.
-        if not body.dry_run:
-            if not decision.allowed:
-                raise HTTPException(429, detail=decision.reason)
-            with tempfile.TemporaryDirectory() as tmp:
-                csv_path = Path(tmp) / f"{team.team_id}_submission.csv"
-                kaggle_sync.write_submission_csv(csv_path, logits)
-                with _kaggle_errors():
-                    kaggle.submit(team.competition, csv_path, description)
-            _sync_mirror(conn, kaggle, registry, settings.kaggle_username)
-
+    with request.app.state.submit_lock:  # one Kaggle sync + quota decision at a time
+        _sync_mirror(conn, kaggle, registry)
+        decision = status.quota_status(conn, snapshot.team, member, db.utcnow(), force=body.force)
+    forced = " (forced)" if decision.forced else ""
     return SubmitOut(
-        submitted=not body.dry_run,
-        description=description,
+        submitted=False,
+        description=f"[{member}][{body.exp_id}]{forced} {body.message}",
         decision=QuotaOut(**asdict(decision)),
         predicted_counts=predicted_counts,
     )

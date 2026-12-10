@@ -5,6 +5,14 @@
 {% set q = quota %}
 <h1 class="h3 mb-4">Dashboard</h1>
 
+{% if unanswered %}
+<div class="alert alert-warning">
+  {{ unanswered }} of your submissions {{ "is" if unanswered == 1 else "are" }} not linked to an experiment.
+  <a href="/submissions?member={{ member }}" class="alert-link">Say which experiment</a> so its public
+  score counts.
+</div>
+{% endif %}
+
 <div class="row g-4 mb-4">
   <div class="col-lg-8">
     <div class="card h-100">

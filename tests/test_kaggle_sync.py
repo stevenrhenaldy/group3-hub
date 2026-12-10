@@ -1,23 +1,19 @@
-"""Kaggle submission attribution, DB sync, daily counts, and submission CSV."""
+"""Kaggle submission attribution, content linking, DB sync and daily counts."""
 
 from __future__ import annotations
 
 import contextlib
 import dataclasses
-import csv
 import os
 from collections import Counter
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
-import numpy as np
 import pytest
 from g3 import data as g3_data
-from g3.data import N_TEST
 from kagglesdk.competitions.types.submission_status import SubmissionStatus
 
 from hub import db, kaggle_sync
-from hub.config import Settings
 from hub.kaggle_sync import (
     KaggleClient,
     KaggleError,
@@ -25,7 +21,6 @@ from hub.kaggle_sync import (
     attribute,
     sync_submissions,
     todays_counts,
-    write_submission_csv,
 )
 
 HUB_USER = "alicek"
@@ -62,39 +57,35 @@ def _row(member: str | None, submitted_at: datetime, status: str = "COMPLETE") -
 
 
 @pytest.mark.parametrize(
-    ("description", "submitted_by", "file_name", "member", "exp_id"),
+    ("description", "submitted_by", "file_name", "member", "exp_id", "linked_by"),
     [
-        # Rule 1: the hub account submitted on behalf of a member (prefix written by the hub).
-        ("[bob][bob-001-other] msg", HUB_USER, "sub.csv", "bob", "bob-001-other"),
-        # Rule 1 needs a valid prefix; without one the hub account maps to its member.
-        ("plain", HUB_USER, "sub.csv", "alice", None),
-        # Rule 2: a non-hub user is attributed by Kaggle username; the prefix gives the exp-id.
-        ("[alice][alice-001-base] msg", "bobk", "sub.csv", "bob", "alice-001-base"),
+        # Rule 1: the member is whoever submitted; the prefix gives the exp-id.
+        ("[alice][alice-001-base] msg", "bobk", "sub.csv", "bob", "alice-001-base", "prefix"),
+        # The hub's own account is just a member's account now: no special prefix rule.
+        ("[bob][bob-001-other] msg", HUB_USER, "sub.csv", "alice", "bob-001-other", "prefix"),
+        ("plain", HUB_USER, "sub.csv", "alice", None, None),
         # Unknown user without prefix or ledger entry stays unattributed.
-        ("plain", "stranger", "sub.csv", None, None),
+        ("plain", "stranger", "sub.csv", None, None, None),
         # Rule 3: ledger fallback by file name supplies exp-id and an unknown member.
-        ("plain", "stranger", "old.csv", "alice", "alice-001-base"),
+        ("plain", "stranger", "old.csv", "alice", "alice-001-base", "ledger"),
         # Rule 3 keeps a member already known from the Kaggle username.
-        ("plain", "bobk", "old.csv", "bob", "alice-001-base"),
-        # A prefix naming a non-member is ignored, for a member submitter ...
-        ("[carol][carol-001-x] msg", "bobk", "sub.csv", "bob", None),
-        # ... and for the hub account, which then falls back to its own member.
-        ("[carol][carol-001-x] msg", HUB_USER, "sub.csv", "alice", None),
+        ("plain", "bobk", "old.csv", "bob", "alice-001-base", "ledger"),
+        # A prefix naming a non-member is ignored.
+        ("[carol][carol-001-x] msg", "bobk", "sub.csv", "bob", None, None),
         # A valid prefix wins over the ledger's exp-id for the same file.
-        ("[bob][bob-001-other] msg", "bobk", "old.csv", "bob", "bob-001-other"),
-        # Kaggle usernames compare case-insensitively (hub account and members).
-        ("[bob][bob-001-other] msg", "BobK", "sub.csv", "bob", "bob-001-other"),
-        ("plain", "BOBK", "sub.csv", "bob", None),
-        ("[bob][bob-001-other] msg", "ALICEK", "sub.csv", "bob", "bob-001-other"),
+        ("[bob][bob-001-other] msg", "bobk", "old.csv", "bob", "bob-001-other", "prefix"),
+        # Kaggle usernames compare case-insensitively.
+        ("[bob][bob-001-other] msg", "BobK", "sub.csv", "bob", "bob-001-other", "prefix"),
+        ("plain", "BOBK", "sub.csv", "bob", None, None),
     ],
 )
-def test_attribute_rules(registry, description, submitted_by, file_name, member, exp_id):
+def test_attribute_rules(registry, description, submitted_by, file_name, member, exp_id, linked_by):
     snapshot = registry.snapshot
     raw = _raw(description, submitted_by, file_name)
 
-    row = attribute(raw, snapshot.team, snapshot.ledger, HUB_USER)
+    row = attribute(raw, snapshot.team, snapshot.ledger)
 
-    assert (row.member, row.exp_id) == (member, exp_id)
+    assert (row.member, row.exp_id, row.linked_by) == (member, exp_id, linked_by)
     assert row.kaggle_ref == raw.ref
     assert row.kaggle_user == submitted_by
     assert row.file_name == file_name
@@ -104,11 +95,11 @@ def test_attribute_rules(registry, description, submitted_by, file_name, member,
 # ------------------------------------------------------------------ DB sync
 
 
-def test_sync_submissions_stores_attributed_rows(conn, registry, fake_kaggle, settings):
-    fake_kaggle.add(HUB_USER, "[bob][bob-001-other] for bob", "a.csv")
+def test_sync_submissions_stores_attributed_rows(conn, registry, fake_kaggle):
+    fake_kaggle.add("bobk", "[bob][bob-001-other] mine", "a.csv")
     fake_kaggle.add("bobk", "plain", "old.csv")
 
-    count = sync_submissions(conn, fake_kaggle, registry.snapshot, settings.kaggle_username)
+    count = sync_submissions(conn, fake_kaggle, registry.snapshot)
 
     assert count == 2
     rows = {r.file_name: r for r in db.list_submissions(conn)}
@@ -118,11 +109,90 @@ def test_sync_submissions_stores_attributed_rows(conn, registry, fake_kaggle, se
     assert db.get_meta(conn, "kaggle_sync_error") == ""
 
 
-def test_sync_submissions_propagates_kaggle_errors(conn, registry, fake_kaggle, settings):
+def test_sync_submissions_propagates_kaggle_errors(conn, registry, fake_kaggle):
     fake_kaggle.fail_with = KaggleError("network down")
 
     with pytest.raises(KaggleError):
-        sync_submissions(conn, fake_kaggle, registry.snapshot, settings.kaggle_username)
+        sync_submissions(conn, fake_kaggle, registry.snapshot)
+
+
+# ------------------------------------------------------------------ content linking
+
+
+def _csv_from(registry, exp_id: str, flip: int = 0) -> str:
+    """The submission file a member would upload for exp_id, with `flip` labels changed."""
+    labels = registry.test_logits(exp_id).argmax(axis=1)
+    labels[:flip] = (labels[:flip] + 1) % 5
+    rows = [f"{name},{label}" for name, label in zip(g3_data.test_filenames(), labels)]
+    return "filename,label\n" + "\n".join(rows) + "\n"
+
+
+def _synced(conn, registry, fake_kaggle) -> dict[int, db.SubmissionRow]:
+    sync_submissions(conn, fake_kaggle, registry.snapshot)
+    return {r.kaggle_ref: r for r in db.list_submissions(conn)}
+
+
+def test_manual_upload_is_linked_by_its_labels(conn, registry, fake_kaggle):
+    raw = fake_kaggle.add("stranger", "my best one", csv=_csv_from(registry, "bob-001-other", flip=3))
+
+    row = _synced(conn, registry, fake_kaggle)[raw.ref]
+
+    assert (row.exp_id, row.linked_by) == ("bob-001-other", "content")
+    assert row.member == "bob"  # unknown Kaggle account: the experiment's owner
+    assert row.agreement == pytest.approx(1 - 3 / g3_data.N_TEST)
+
+
+def test_content_link_keeps_the_submitting_member(conn, registry, fake_kaggle):
+    raw = fake_kaggle.add("bobk", "uploaded on the website", csv=_csv_from(registry, "alice-001-base"))
+    row = _synced(conn, registry, fake_kaggle)[raw.ref]
+    assert (row.member, row.exp_id, row.agreement) == ("bob", "alice-001-base", 1.0)
+
+
+def test_prefix_with_an_unknown_experiment_is_checked_by_content(conn, registry, fake_kaggle):
+    raw = fake_kaggle.add("bobk", "[bob][bob-001-typo] oops", csv=_csv_from(registry, "bob-001-other"))
+    row = _synced(conn, registry, fake_kaggle)[raw.ref]
+    assert (row.exp_id, row.linked_by) == ("bob-001-other", "content")
+
+
+def test_no_link_when_no_bundle_agrees_closely(conn, registry, fake_kaggle):
+    flip = int(g3_data.N_TEST * 0.01)  # 99% agreement: below the threshold
+    raw = fake_kaggle.add("bobk", "something else", csv=_csv_from(registry, "bob-001-other", flip=flip))
+    row = _synced(conn, registry, fake_kaggle)[raw.ref]
+    assert (row.exp_id, row.linked_by) == (None, None)
+
+
+def test_files_are_downloaded_once_and_rematched_from_cache(conn, registry, fake_kaggle):
+    linked = fake_kaggle.add("bobk", "a", csv=_csv_from(registry, "bob-001-other"))
+    broken = fake_kaggle.add("bobk", "b", csv="not a submission")
+    fake_kaggle.add("bobk", "[bob][bob-001-other] has a prefix")
+    fake_kaggle.add("bobk", "failed", status="ERROR")
+
+    _synced(conn, registry, fake_kaggle)
+    rows = _synced(conn, registry, fake_kaggle)
+
+    assert sorted(fake_kaggle.downloads) == [linked.ref, broken.ref]
+    assert rows[linked.ref].exp_id == "bob-001-other"  # still linked on the second sync
+    assert rows[broken.ref].exp_id is None
+
+
+def test_download_failure_is_retried_and_does_not_fail_the_sync(conn, registry, fake_kaggle):
+    raw = fake_kaggle.add("bobk", "a", csv=_csv_from(registry, "bob-001-other"))
+    fake_kaggle.download_fails_with = KaggleError("Kaggle API error 500")
+    assert _synced(conn, registry, fake_kaggle)[raw.ref].exp_id is None
+
+    fake_kaggle.download_fails_with = None
+    assert _synced(conn, registry, fake_kaggle)[raw.ref].exp_id == "bob-001-other"
+    assert fake_kaggle.downloads == [raw.ref, raw.ref]
+
+
+def test_downloads_per_sync_are_capped(conn, registry, fake_kaggle, monkeypatch):
+    monkeypatch.setattr(kaggle_sync, "MAX_DOWNLOADS_PER_SYNC", 2)
+    for i in range(3):
+        fake_kaggle.add("bobk", f"manual {i}", csv=_csv_from(registry, "bob-001-other"))
+    _synced(conn, registry, fake_kaggle)
+    assert len(fake_kaggle.downloads) == 2
+    _synced(conn, registry, fake_kaggle)
+    assert len(fake_kaggle.downloads) == 3
 
 
 # ------------------------------------------------------------------ daily counts
@@ -140,31 +210,6 @@ def test_todays_counts_excludes_yesterday_and_errors():
     counts = todays_counts(rows, NOON)
 
     assert counts == Counter({"alice": 1, "bob": 1, None: 1})
-
-
-# ------------------------------------------------------------------ submission CSV
-
-
-def test_write_submission_csv_follows_test_order(fake_registry, tmp_path):
-    logits = np.zeros((N_TEST, 5), dtype=np.float32)
-    expected = [i % 5 for i in range(N_TEST)]
-    logits[np.arange(N_TEST), expected] = 1.0
-    path = tmp_path / "sub.csv"
-
-    labels = write_submission_csv(path, logits)
-
-    assert labels == expected
-    with open(path, newline="", encoding="utf-8") as f:
-        reader = list(csv.reader(f))
-    assert reader[0] == ["filename", "label"]
-    assert len(reader) == N_TEST + 1
-    assert [row[0] for row in reader[1:]] == list(g3_data.test_filenames())
-    assert [int(row[1]) for row in reader[1:]] == expected
-
-
-def test_write_submission_csv_rejects_wrong_shape(fake_registry, tmp_path):
-    with pytest.raises(ValueError):
-        write_submission_csv(tmp_path / "sub.csv", np.zeros((3, 5), dtype=np.float32))
 
 
 # ------------------------------------------------------------------ KaggleClient
@@ -198,10 +243,7 @@ class _StubCompetitionApi:
 def _stub_kaggle_api(pages: dict[str, SimpleNamespace]) -> tuple[SimpleNamespace, _StubCompetitionApi]:
     competition_api = _StubCompetitionApi(pages)
     kaggle = SimpleNamespace(competitions=SimpleNamespace(competition_api_client=competition_api))
-    api = SimpleNamespace(
-        build_kaggle_client=lambda: contextlib.nullcontext(kaggle),
-        COMPETITION_SUBMIT_UPLOAD_FAILED_MESSAGE="Could not submit to competition",
-    )
+    api = SimpleNamespace(build_kaggle_client=lambda: contextlib.nullcontext(kaggle))
     return api, competition_api
 
 
@@ -247,29 +289,20 @@ def test_list_submissions_follows_pages_and_converts(settings):
     assert second.public_score is None
 
 
-def test_submit_sends_description_and_raises_on_upload_failure(settings, tmp_path):
-    csv_path = tmp_path / "sub.csv"
-    csv_path.write_text("filename,label\n")
-    calls: list[tuple] = []
-    outcome = {"message": "ok"}
+def test_download_submission_returns_the_csv_text(settings):
+    requested: list[int] = []
 
-    def competition_submit(file_name, message, competition, quiet):
-        calls.append((file_name, message, competition, quiet))
-        return SimpleNamespace(message=outcome["message"])
+    def download_submission(request):
+        requested.append(request.submission_id)
+        return SimpleNamespace(content=b"filename,label\nx.npy,3\n")
 
-    api = SimpleNamespace(
-        competition_submit=competition_submit,
-        COMPETITION_SUBMIT_UPLOAD_FAILED_MESSAGE="Could not submit to competition",
-    )
+    kaggle = SimpleNamespace(competitions=SimpleNamespace(
+        competition_api_client=SimpleNamespace(download_submission=download_submission)))
     client = KaggleClient(settings)
-    client._api = api
+    client._api = SimpleNamespace(build_kaggle_client=lambda: contextlib.nullcontext(kaggle))
 
-    client.submit("the-competition", csv_path, "[alice][alice-001-base] hi")
-    assert calls == [(str(csv_path), "[alice][alice-001-base] hi", "the-competition", True)]
-
-    outcome["message"] = "Could not submit to competition"
-    with pytest.raises(KaggleError):
-        client.submit("the-competition", csv_path, "again")
+    assert client.download_submission(59623536) == "filename,label\nx.npy,3\n"
+    assert requested == [59623536]
 
 
 def test_client_refuses_without_hub_credentials(settings):
@@ -314,5 +347,5 @@ def test_http_errors_become_readable_kaggle_errors(settings, status, fragment):
 ])
 def test_attribute_matches_ledger_by_kaggle_ref(registry, file_name, description, exp_id):
     raw = dataclasses.replace(_raw(description, "stranger", file_name), ref=777)
-    row = attribute(raw, registry.snapshot.team, registry.snapshot.ledger, HUB_USER)
+    row = attribute(raw, registry.snapshot.team, registry.snapshot.ledger)
     assert row.exp_id == exp_id

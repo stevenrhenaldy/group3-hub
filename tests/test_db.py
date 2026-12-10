@@ -220,3 +220,21 @@ def test_meta_set_get_and_overwrite(conn):
 
     db.set_meta(conn, "registry_commit", "def")
     assert db.get_meta(conn, "registry_commit") == "def"
+
+
+def test_init_db_adds_link_columns_to_an_old_database(tmp_path):
+    old = db.connect(tmp_path / "old.sqlite3")
+    old.executescript("""
+        CREATE TABLE submissions (kaggle_ref INTEGER PRIMARY KEY, submitted_at TEXT NOT NULL,
+            kaggle_user TEXT NOT NULL, member TEXT, exp_id TEXT, description TEXT NOT NULL,
+            file_name TEXT NOT NULL, status TEXT NOT NULL, public_score REAL);
+        INSERT INTO submissions VALUES (1, '2026-12-10T00:00:00+00:00', 'k', 'bob', NULL, 'd', 'f', 'COMPLETE', 0.7);
+    """)
+    db.init_db(old)
+    db.init_db(old)  # idempotent
+
+    [row] = db.list_submissions(old)
+    assert (row.public_score, row.linked_by, row.agreement) == (0.7, None, None)
+    db.record_submission_file(old, 1, "0123", None)
+    db.record_submission_file(old, 2, None, "not a submission")
+    assert db.submission_files(old) == {1: "0123", 2: None}

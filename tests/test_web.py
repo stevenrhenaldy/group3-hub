@@ -226,6 +226,86 @@ def test_submissions_page_filters_by_member(client, conn):
     assert "alice submission" not in response
 
 
+def test_submissions_page_marks_links_found_by_labels(client, conn):
+    import dataclasses
+
+    db.upsert_submissions(conn, [
+        dataclasses.replace(_submission(1, "bob", "bob-001-other", "uploaded by hand"),
+                            linked_by="content", agreement=2618 / 2619),
+        _submission(2, "alice", "alice-001-base", "[alice][alice-001-base] with prefix"),
+    ])
+    _login(client)
+    page = client.get("/submissions").text
+    assert page.count("matched by labels") == 1
+    assert "matched by labels 99.96%" in page
+
+
+def _unlinked(ref: int, member: str | None, **fields) -> db.SubmissionRow:
+    import dataclasses
+
+    return dataclasses.replace(_submission(ref, member, None, f"manual {ref}"), public_score=0.7123, **fields)
+
+
+def test_submitter_is_asked_which_experiment_and_answers(client, conn):
+    db.upsert_submissions(conn, [_unlinked(1, "alice"), _unlinked(2, "bob")])
+    _login(client, "bob")  # bob is not an admin
+    assert "1 of your submissions is not linked" in client.get("/").text
+    page = client.get("/submissions").text
+    assert page.count("Which experiment scored 0.7123?") == 1  # only his own row
+    assert 'action="/submissions/2/experiment"' in page
+
+    response = client.post("/submissions/2/experiment", data={"exp_id": "bob-001-other", "csrf": _csrf(client)},
+                           follow_redirects=False)
+    assert response.status_code == 303
+    row = db.get_submission(conn, 2)
+    assert (row.exp_id, row.linked_by) == ("bob-001-other", "member")
+    assert db.submission_claims(conn) == {2: "bob-001-other"}
+    assert "answered by member" in client.get("/submissions").text
+
+
+def test_answer_survives_the_next_kaggle_sync(conn, registry, fake_kaggle):
+    from hub import kaggle_sync
+
+    raw = fake_kaggle.add("bobk", "uploaded by hand", csv="not a submission")
+    db.record_claim(conn, raw.ref, "bob-001-other", "bob")
+    kaggle_sync.sync_submissions(conn, fake_kaggle, registry.snapshot)
+    row = db.get_submission(conn, raw.ref)
+    assert (row.member, row.exp_id, row.linked_by) == ("bob", "bob-001-other", "member")
+
+
+@pytest.mark.parametrize(("who", "ref", "exp_id", "code"), [
+    ("bob", 1, "bob-001-other", 403),  # alice's submission
+    ("bob", 3, "bob-001-other", 403),  # already linked by its description
+    ("bob", 2, "bob-999-unmerged", 400),
+])
+def test_answers_are_checked(client, conn, who, ref, exp_id, code):
+    db.upsert_submissions(conn, [
+        _unlinked(1, "alice"), _unlinked(2, "bob"),
+        _unlinked(3, "bob", exp_id="bob-001-other", linked_by="prefix"),
+    ])
+    _login(client, who)
+    response = client.post(f"/submissions/{ref}/experiment", data={"exp_id": exp_id, "csrf": _csrf(client)})
+    assert response.status_code == code
+    assert db.submission_claims(conn) == {}
+
+
+def test_admin_may_answer_for_unattributed_submissions(client, conn):
+    db.upsert_submissions(conn, [_unlinked(1, None)])
+    _login(client, "alice")  # admin
+    response = client.post("/submissions/1/experiment", data={"exp_id": "bob-001-other", "csrf": _csrf(client)},
+                           follow_redirects=False)
+    assert response.status_code == 303
+    assert db.get_submission(conn, 1).member == "bob"  # the experiment's owner
+
+
+def test_answer_needs_csrf(client, conn):
+    db.upsert_submissions(conn, [_unlinked(2, "bob")])
+    _login(client, "bob")
+    response = client.post("/submissions/2/experiment", data={"exp_id": "bob-001-other", "csrf": "wrong"})
+    assert response.status_code == 403
+    assert db.submission_claims(conn) == {}
+
+
 def test_registry_text_is_escaped(client, fake_registry, registry):
     record_path = fake_registry / "results" / "alice" / "alice-001-base" / "record.yaml"
     record = yaml.safe_load(record_path.read_text())

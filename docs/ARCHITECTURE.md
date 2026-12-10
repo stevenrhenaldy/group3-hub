@@ -2,8 +2,11 @@
 
 The hub is the team's tracking website and automation API for the Group 3 results
 registry (private repo `stevenrhenaldy/deep-learning-final-group-3`). It is the **only**
-place that holds the Cloudflare R2 and Kaggle credentials: members authenticate to the hub
-with a personal token and never handle those keys.
+place that holds the Cloudflare R2 credentials: members authenticate to the hub with a
+personal token and never handle those keys. It also enforces the submission quota and links
+every team submission on Kaggle to its experiment. Members **submit with their own Kaggle
+accounts** (`g3 submit` asks the hub first, then runs the member's `kaggle` CLI); the hub's
+Kaggle key is only used to read the team's submissions.
 
 ## Components
 
@@ -17,7 +20,7 @@ members' browser ──GitHub login─▶  /*  (pages)├─ FastAPI app (hub.ma
    SQLite (hub.db) ◀───────────────────────────┤  tokens, submissions, weight uploads, meta
    registry clone (hub.registry) ◀─────────────┤  team.yaml, results/*, ledger/, g3 package
    Cloudflare R2  (hub.storage) ◀──────────────┤  presigned PUT/GET, content-addressed keys
-   Kaggle API     (hub.kaggle_sync) ◀──────────┘  list team submissions, submit
+   Kaggle API     (hub.kaggle_sync) ◀──────────┘  list team submissions, download their files
 ```
 
 - **g3 package**: the hub imports `g3` (team config, record schema, metrics, quota policy,
@@ -36,7 +39,8 @@ members' browser ──GitHub login─▶  /*  (pages)├─ FastAPI app (hub.ma
 | `db.py` | SQLite schema + data access | plain functions taking a `sqlite3.Connection` |
 | `auth.py` | API tokens, GitHub OAuth | tokens stored as sha256 hashes only |
 | `registry.py` | git clone/pull, `Snapshot` of team + experiments | thread-safe snapshot swap |
-| `kaggle_sync.py` | Kaggle list/submit, attribution, today's counts | blocking I/O, call via threadpool |
+| `kaggle_sync.py` | Kaggle list/download, attribution, today's counts | blocking I/O, call via threadpool |
+| `matching.py` | parse submission files, match labels to bundles | pure functions |
 | `storage.py` | R2 presigned URLs | blocking I/O |
 | `status.py` | quota status, experiment summaries, best public scores | shared by api.py and web.py |
 | `api.py` | `/api/v1/*` JSON routes | `APIRouter` named `router` |
@@ -50,22 +54,36 @@ signature without updating this file and every caller.**
 
 - `api_tokens(id, member, token_hash UNIQUE, prefix, created_at, last_used_at, revoked_at)`
 - `submissions(kaggle_ref PK, submitted_at, kaggle_user, member, exp_id, description,
-  file_name, status, public_score)`: mirror of the team's Kaggle submissions, attributed.
+  file_name, status, public_score, linked_by, agreement)`: mirror of the team's Kaggle
+  submissions, attributed. `linked_by` says which rule found `exp_id`.
+- `submission_files(kaggle_ref PK, labels, error, fetched_at)`: labels of downloaded
+  submission files (one digit per test file), or why a file was unusable.
+- `submission_claims(kaggle_ref PK, exp_id, member, claimed_at)`: members' answers (rule 4).
 - `weight_uploads(key PK, exp_id, member, name, sha256, bytes, uploaded_at)`
 - `meta(key PK, value)`: e.g. `registry_commit`, `registry_synced_at`, `kaggle_synced_at`,
   `kaggle_sync_error`.
 
 All timestamps are ISO-8601 UTC strings with `+00:00`.
 
-## Submission attribution (kaggle_sync.attribute)
+## Submission attribution (kaggle_sync)
 
-1. If the Kaggle user is the **hub account** (`HUB_KAGGLE_USERNAME`) and the description
-   starts with `[<member>][<exp-id>]` naming a team member, that member and exp-id are used
-   (the hub wrote that prefix itself).
-2. Otherwise the member is `team.member_by_kaggle(kaggle_user)` (may be `None`), and the
-   exp-id comes from a `[<member>][<exp-id>]` prefix if present.
-3. If still no exp-id, `ledger/pre_registry_submissions.yaml` is matched by `file_name`
-   (and its member is used if the member is still unknown).
+The **member** is always `team.member_by_kaggle(kaggle_user)` (who submitted; may be `None`).
+The **experiment** comes from the first rule that finds one (`linked_by`):
+
+1. `prefix`: the description starts with `[<member>][<exp-id>]` naming a team member.
+2. `ledger`: `ledger/pre_registry_submissions.yaml`, by `kaggle_ref`, then by `file_name`
+   (its member is used if the member is still unknown).
+3. `content`: for COMPLETE submissions whose exp-id is not a merged experiment, the hub
+   downloads the submitted file once (at most 10 per sync, failures retried next sync),
+   caches its labels in `submission_files`, and compares them with `argmax(test_logits)` of
+   every merged bundle. It links when the best bundle agrees on ≥ 99.5% of the test rows and
+   beats the runner-up by ≥ 1 point (different models agree ~95%). Re-run from the cache
+   every sync, so a bundle merged later still gets its submissions.
+4. `member`: still nothing: the submitter (or an admin, also for unattributed ones) is
+   asked on `/submissions` which experiment it is, shown with its public score. The answer
+   is stored in `submission_claims` and applied every sync while rules 1-3 find nothing.
+
+If the member is unknown, rules 3-4 use the experiment's owner.
 
 Today's quota counts = submissions since 00:00 UTC with `status != "ERROR"`, grouped by
 member (`None` = unattributed), fed to `g3.quota.decide`.
@@ -81,9 +99,9 @@ member (`None` = unattributed), fed to `g3.quota.decide`.
 | `POST /api/v1/weights/presign` | `{exp_id, filename, sha256, bytes}` → upload URL + headers, or `exists` |
 | `POST /api/v1/weights/complete` | `{key}` → verifies the object, records it, returns weights.json entry |
 | `GET /api/v1/experiments/{id}/weights` | presigned download URLs for a model / ensemble's models |
-| `POST /api/v1/submissions` | `{exp_id, message, test_sha256, dry_run, force}` → quota check + Kaggle submit |
+| `POST /api/v1/submissions` | `{exp_id, message, test_sha256, dry_run: true, force}` → quota check and the description to submit with (the hub never submits: `dry_run: false` → 410) |
 
-Errors: `{"detail": "<human readable>"}` with 400/401/403/404/409/422/429/503.
+Errors: `{"detail": "<human readable>"}` with 400/401/403/404/409/410/422/503.
 
 ### Weight upload rules
 - Caller must be the experiment owner (`exp_id` prefix). The bundle need **not** be merged yet.
@@ -95,25 +113,29 @@ Errors: `{"detail": "<human readable>"}` with 400/401/403/404/409/422/429/503.
 - `complete` HEADs the object, checks size, inserts into `weight_uploads`, returns
   `{name, sha256, bytes, key}` (the weights.json entry).
 
-### Submission rules (`POST /api/v1/submissions`)
+### Submission rules (`POST /api/v1/submissions`, then the member's own `kaggle` CLI)
 1. Experiment must exist in the **merged** registry snapshot, else 404.
 2. `test_sha256` must equal the snapshot's `cv.json["test_sha256"]`, else 409
    (the member's local bundle differs from main, or the hub has not synced yet).
 3. `g3.bundle.validate_bundle` must have no errors, else 422.
-4. Under a process-wide lock: fetch fresh Kaggle submissions, upsert them, compute today's
-   counts, `g3.quota.decide(..., force=force)`. `force` overrides the member's daily share
-   before the open time (decision `forced: true`), never the team limit.
-5. `dry_run` → return the decision (allowed or not) without submitting; otherwise a refused
-   decision → 429 with the reason.
-6. Write `<team_id>_submission.csv` (`filename,label`, `g3.data.test_filenames()` order,
-   `argmax(test_logits)`), submit with description `[<member>][<exp-id>] <message>`
-   (`[<member>][<exp-id>] (forced) <message>` when forced),
-   then sync again. Response includes the decision and description.
+4. Under a process-wide lock: fetch fresh Kaggle submissions (all of the team's, also those
+   uploaded on the website), upsert them, compute today's counts,
+   `g3.quota.decide(..., force=force)`. `force` overrides the member's daily share before
+   the open time (decision `forced: true`), never the team limit.
+5. Return the decision and the description `[<member>][<exp-id>] <message>`
+   (`[<member>][<exp-id>] (forced) <message>` when forced).
+
+`g3 submit` then asks the human to confirm, checks again (steps 1-5), writes
+`<team_id>_submission.csv` (`filename,label`, `g3.data.test_filenames()` order,
+`argmax(test_logits)`) and runs `kaggle competitions submit` with that description under the
+member's own Kaggle account. The next Kaggle sync (≤ 5 min) links it by its prefix. Check and
+submit are not atomic: two members submitting in the same second could both pass the check.
 
 ## Web pages (GitHub login required; member = `team.member_by_github(login)`)
 
-`/` dashboard · `/experiments` · `/experiments/{id}` · `/submissions` · `/me` (tokens) ·
-`/login` · `/auth/callback` · `/logout`. Non-members get a 403 page.
+`/` dashboard · `/experiments` · `/experiments/{id}` · `/submissions` (+ `POST
+/submissions/{ref}/experiment`, rule 4) · `/me` (tokens) · `/login` · `/auth/callback` ·
+`/logout`. Non-members get a 403 page.
 
 ## Security
 - Secrets only in `.env` on the VPS (never committed). The hub repo is **public**.

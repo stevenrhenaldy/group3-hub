@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import base64
 from datetime import datetime, timezone
-from pathlib import Path
 
 from hub.kaggle_sync import RawSubmission
 
@@ -28,25 +27,25 @@ class FakeKaggle:
     def __init__(self, hub_user: str) -> None:
         self.hub_user = hub_user
         self.submissions: list[RawSubmission] = []
-        self.submitted: list[dict] = []  # what the hub sent: competition, file name, csv, description
+        self.files: dict[int, str] = {}  # kaggle ref -> submitted CSV text
+        self.downloads: list[int] = []  # refs whose file the hub downloaded
         self.fail_with: Exception | None = None
+        self.download_fails_with: Exception | None = None
 
     def list_submissions(self, competition: str) -> list[RawSubmission]:
         if self.fail_with:
             raise self.fail_with
         return list(self.submissions)
 
-    def submit(self, competition: str, csv_path: Path, description: str) -> None:
-        if self.fail_with:
-            raise self.fail_with
-        self.submitted.append(
-            {"competition": competition, "file_name": csv_path.name,
-             "csv": csv_path.read_text(), "description": description}
-        )
-        self.add(self.hub_user, description, csv_path.name)
+    def download_submission(self, ref: int) -> str:
+        self.downloads.append(ref)
+        if self.download_fails_with:
+            raise self.download_fails_with
+        return self.files[ref]
 
     def add(self, user: str, description: str, file_name: str = "sub.csv", *,
-            status: str = "COMPLETE", score: float | None = None, when: datetime | None = None) -> RawSubmission:
+            status: str = "COMPLETE", score: float | None = None, when: datetime | None = None,
+            csv: str = "") -> RawSubmission:
         raw = RawSubmission(
             ref=len(self.submissions) + 1,
             date=when or datetime.now(timezone.utc),
@@ -57,4 +56,5 @@ class FakeKaggle:
             public_score=score,
         )
         self.submissions.append(raw)
+        self.files[raw.ref] = csv
         return raw
