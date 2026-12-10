@@ -53,6 +53,14 @@ def _sync_kaggle(app: FastAPI) -> None:
         conn.close()
 
 
+def _record_kaggle_not_configured(settings: Settings) -> None:
+    conn = db.connect(settings.database_path)
+    try:
+        db.set_meta(conn, "kaggle_sync_error", "Kaggle is not configured on the hub (HUB_KAGGLE_USERNAME / HUB_KAGGLE_KEY).")
+    finally:
+        conn.close()
+
+
 async def _every(seconds: int, job, app: FastAPI, name: str) -> None:
     while True:
         try:
@@ -75,10 +83,12 @@ async def lifespan(app: FastAPI):
         await asyncio.to_thread(app.state.registry.load)  # local dev: use the existing folder as-is
     if settings.background_tasks:
         await asyncio.to_thread(_sync_registry, app)  # pages need a snapshot before serving
-        tasks = [
-            asyncio.create_task(_every(settings.registry_sync_seconds, _sync_registry, app, "registry sync")),
-            asyncio.create_task(_every(settings.kaggle_sync_seconds, _sync_kaggle, app, "kaggle sync")),
-        ]
+        tasks = [asyncio.create_task(_every(settings.registry_sync_seconds, _sync_registry, app, "registry sync"))]
+        if settings.kaggle_username and settings.kaggle_key:
+            tasks.append(asyncio.create_task(_every(settings.kaggle_sync_seconds, _sync_kaggle, app, "kaggle sync")))
+        else:  # say it once instead of a traceback every sync interval
+            log.warning("Kaggle sync disabled: HUB_KAGGLE_USERNAME / HUB_KAGGLE_KEY are not set")
+            _record_kaggle_not_configured(settings)
     yield
     for task in tasks:
         task.cancel()
