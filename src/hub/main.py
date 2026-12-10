@@ -13,7 +13,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
@@ -65,6 +65,8 @@ async def _every(seconds: int, job, app: FastAPI, name: str) -> None:
     while True:
         try:
             await asyncio.to_thread(job, app)
+        except kaggle_sync.KaggleError as exc:  # expected (bad key, Kaggle down): no traceback
+            log.error("%s failed: %s", name, exc)
         except Exception:
             log.exception("%s failed", name)
         await asyncio.sleep(seconds)
@@ -123,6 +125,17 @@ def create_app(
         https_only=settings.secure_cookies,
         max_age=14 * 24 * 3600,
     )
+    allowed = settings.allowed_country_set
+    if allowed:
+
+        @app.middleware("http")
+        async def _country_gate(request: Request, call_next):
+            # /healthz stays open for the container healthcheck (it reveals nothing).
+            country = request.headers.get("cf-ipcountry", "").upper()
+            if request.url.path != "/healthz" and country not in allowed:
+                return PlainTextResponse("Not available from your location.", status_code=403)
+            return await call_next(request)
+
     app.mount("/static", StaticFiles(directory=Path(__file__).parent / "static"), name="static")
     app.include_router(api.router)
     app.include_router(web.router)

@@ -40,6 +40,13 @@ class Settings(BaseSettings):
     kaggle_sync_seconds: int = 300
     background_tasks: bool = True  # tests turn this off
     dev_login: bool = False  # enables /dev-login?member=<name>; NEVER in production
+    # Comma-separated ISO country codes allowed in, read from Cloudflare's CF-IPCountry header
+    # (e.g. "TW"). Empty = no check. Requests without the header (not via Cloudflare) are refused.
+    allowed_countries: str = ""
+
+    @property
+    def allowed_country_set(self) -> frozenset[str]:
+        return frozenset(c.strip().upper() for c in self.allowed_countries.split(",") if c.strip())
 
     @property
     def secure_cookies(self) -> bool:

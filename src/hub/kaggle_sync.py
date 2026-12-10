@@ -53,7 +53,8 @@ import os
 import re
 import sqlite3
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -73,6 +74,49 @@ PREFIX_RE = re.compile(r"^\[(?P<member>[a-z][a-z0-9]{1,15})\]\[(?P<exp_id>[a-z0-
 
 class KaggleError(Exception):
     pass
+
+
+# Kaggle issues two kinds of credentials. The legacy key (kaggle.json "key") is 32 hex chars and is
+# sent together with the username; anything else is a newer API token (KGAT_...), which carries
+# the account itself and is sent as KAGGLE_API_TOKEN.
+_LEGACY_KEY_RE = re.compile(r"[0-9a-f]{32}")
+_KAGGLE_ENV_VARS = ("KAGGLE_USERNAME", "KAGGLE_KEY", "KAGGLE_API_TOKEN")
+
+
+def kaggle_credentials_env(username: str, key: str) -> dict[str, str]:
+    """The environment variables the kaggle package needs for this username and key/token."""
+    if _LEGACY_KEY_RE.fullmatch(key):
+        return {"KAGGLE_USERNAME": username, "KAGGLE_KEY": key}
+    return {"KAGGLE_API_TOKEN": key}
+
+
+def _http_error_message(exc: BaseException) -> str | None:
+    """A readable reason for an HTTP error from the Kaggle API, or None if it is not one."""
+    status = getattr(getattr(exc, "response", None), "status_code", None)
+    if status == 401:
+        return (
+            "Kaggle rejected the hub's credentials (401). Set HUB_KAGGLE_KEY to the legacy key from "
+            "kaggle.json or to an API token from kaggle.com/settings -> API, and HUB_KAGGLE_USERNAME "
+            "to the same account."
+        )
+    if status == 403:
+        return "Kaggle refused access (403). Has the hub's account joined the competition and accepted its rules?"
+    if status is not None:
+        return f"Kaggle API error {status}: {exc}"
+    return None
+
+
+@contextmanager
+def _kaggle_http_errors() -> Iterator[None]:
+    try:
+        yield
+    except KaggleError:
+        raise
+    except Exception as exc:
+        message = _http_error_message(exc)
+        if message is None:
+            raise
+        raise KaggleError(message) from exc
 
 
 @dataclass(frozen=True)
@@ -96,7 +140,7 @@ class KaggleClient:
 
         raws: list[RawSubmission] = []
         page_token = ""
-        with self._authenticated_api().build_kaggle_client() as kaggle:
+        with _kaggle_http_errors(), self._authenticated_api().build_kaggle_client() as kaggle:
             while True:
                 request = ApiListSubmissionsRequest()
                 request.competition_name = competition
@@ -110,7 +154,8 @@ class KaggleClient:
 
     def submit(self, competition: str, csv_path: Path, description: str) -> None:
         api = self._authenticated_api()
-        response = api.competition_submit(str(csv_path), description, competition, quiet=True)
+        with _kaggle_http_errors():
+            response = api.competition_submit(str(csv_path), description, competition, quiet=True)
         if response.message == api.COMPETITION_SUBMIT_UPLOAD_FAILED_MESSAGE:
             raise KaggleError(f"Kaggle rejected the submission upload: {response.message}")
 
@@ -122,12 +167,25 @@ class KaggleClient:
             # silently fall back to whatever ~/.kaggle credentials exist on the machine.
             if not (s.kaggle_username and s.kaggle_key):
                 raise KaggleError("Kaggle is not configured on the hub (HUB_KAGGLE_USERNAME / HUB_KAGGLE_KEY).")
-            os.environ["KAGGLE_USERNAME"] = s.kaggle_username
-            os.environ["KAGGLE_KEY"] = s.kaggle_key
-            from kaggle.api.kaggle_api_extended import KaggleApi
+            for var in _KAGGLE_ENV_VARS:
+                os.environ.pop(var, None)
+            os.environ.update(kaggle_credentials_env(s.kaggle_username, s.kaggle_key))
+            try:
+                # Importing the kaggle package already authenticates; on failure it calls exit(1).
+                from kaggle.api.kaggle_api_extended import KaggleApi
 
-            api = KaggleApi()
-            api.authenticate()
+                api = KaggleApi()
+                api.authenticate()
+            except SystemExit:
+                raise KaggleError(
+                    "Kaggle did not accept the hub's credentials (invalid or expired API token?)."
+                ) from None
+            account = str(api.config_values.get("username", "")).lower()
+            if account and account != s.kaggle_username.lower():
+                raise KaggleError(
+                    f"The Kaggle token belongs to {account!r} but HUB_KAGGLE_USERNAME is "
+                    f"{s.kaggle_username!r}; set them to the same account."
+                )
             self._api = api
         return self._api
 

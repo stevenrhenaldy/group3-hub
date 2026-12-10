@@ -52,7 +52,8 @@ published on loopback only. The image is `ghcr.io/stevenrhenaldy/group3-hub` (`l
    repository access *only* `deep-learning-final-group-3`, permission *Contents: Read-only*.
    Also store it as the `REGISTRY_READ_TOKEN` repository secret of this repo (used by CI).
 4. **Kaggle**: log in as the account that will submit, go to kaggle.com → Settings → API →
-   *Create New Token*. Use the username and key from `kaggle.json`.
+   *Generate New Token*. `HUB_KAGGLE_KEY` takes that token (`KGAT_…`) or the legacy key from
+   `kaggle.json`; `HUB_KAGGLE_USERNAME` is the same account's username.
 5. **Cloudflare DNS + WAF**: a *proxied* (orange cloud) record for `<hub-host>` pointing at the
    VPS, and Security → WAF → custom rule
    `(http.host eq "<hub-host>" and ip.src.country ne "TW")`, action *Block*.
@@ -99,6 +100,8 @@ should return `{"ok": true}`.
 - This repo is **public**. Never commit `.env`, `data/`, database files or tokens. `.gitignore`
   covers them; check `git status` before every commit.
 - The hub's port is published on loopback only; the public way in is Cloudflare → SafeLine.
-  Keep the DNS record proxied and the Taiwan-only WAF rule in place.
+  Keep the DNS record proxied and the Taiwan-only WAF rule in place. `HUB_ALLOWED_COUNTRIES=TW`
+  enforces the same in the hub, so traffic that bypasses Cloudflare (straight to the VPS IP)
+  is refused too.
 - API tokens are stored as SHA-256 hashes; the raw token is shown once.
 - The registry token reaches git only through a per-command header, never via `.git/config`.

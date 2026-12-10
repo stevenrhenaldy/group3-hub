@@ -15,7 +15,7 @@ from g3 import data as g3_data
 from g3.data import N_TEST
 from kagglesdk.competitions.types.submission_status import SubmissionStatus
 
-from hub import db
+from hub import db, kaggle_sync
 from hub.config import Settings
 from hub.kaggle_sync import (
     KaggleClient,
@@ -276,3 +276,31 @@ def test_client_refuses_without_hub_credentials(settings):
     client = KaggleClient(settings.model_copy(update={"kaggle_key": ""}))
     with pytest.raises(KaggleError, match="not configured"):
         client.list_submissions("2026-DL-Final-Project")
+
+
+@pytest.mark.parametrize(("key", "expected"), [
+    ("0123456789abcdef0123456789abcdef", {"KAGGLE_USERNAME": "hubuser", "KAGGLE_KEY": "0123456789abcdef0123456789abcdef"}),
+    ("KGAT_abc123", {"KAGGLE_API_TOKEN": "KGAT_abc123"}),
+])
+def test_credentials_env_handles_legacy_key_and_api_token(key, expected):
+    assert kaggle_sync.kaggle_credentials_env("hubuser", key) == expected
+
+
+@pytest.mark.parametrize(("status", "fragment"), [
+    (401, "rejected the hub's credentials"),
+    (403, "accepted its rules"),
+    (500, "Kaggle API error 500"),
+])
+def test_http_errors_become_readable_kaggle_errors(settings, status, fragment):
+    class HTTPError(Exception):
+        response = SimpleNamespace(status_code=status)
+
+    def fail(request):
+        raise HTTPError("boom")
+
+    kaggle = SimpleNamespace(competitions=SimpleNamespace(
+        competition_api_client=SimpleNamespace(list_submissions=fail)))
+    client = KaggleClient(settings)
+    client._api = SimpleNamespace(build_kaggle_client=lambda: contextlib.nullcontext(kaggle))
+    with pytest.raises(KaggleError, match=fragment):
+        client.list_submissions("c")

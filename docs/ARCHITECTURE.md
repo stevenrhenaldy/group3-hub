@@ -123,4 +123,5 @@ Errors: `{"detail": "<human readable>"}` with 400/401/403/404/409/422/429/503.
 - The registry token is passed to git via an `http.extraHeader`, never written to `.git/config`.
 - Network: Cloudflare proxied DNS with a WAF rule allowing only Taiwan → SafeLine (reverse
   proxy/WAF on the VPS) → the hub over the `safeline-link` Docker network. The hub's port is
-  published on loopback only.
+  published on loopback only. `HUB_ALLOWED_COUNTRIES=TW` makes the hub itself refuse requests
+  whose `CF-IPCountry` header is not TW (or missing, i.e. not via Cloudflare); `/healthz` is exempt.
