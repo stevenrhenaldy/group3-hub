@@ -1,0 +1,42 @@
+from datetime import datetime, timedelta, timezone
+
+from hub import db, kaggle_sync, status
+from tests.conftest import HUB_KAGGLE_USER
+
+
+def _sync(conn, registry, fake_kaggle):
+    kaggle_sync.sync_submissions(conn, fake_kaggle, registry.snapshot, HUB_KAGGLE_USER)
+
+
+def test_quota_counts_today_per_member(conn, registry, fake_kaggle):
+    now = datetime.now(timezone.utc)
+    fake_kaggle.add("bobk", "[bob][bob-001-other] try", when=now)
+    fake_kaggle.add(HUB_KAGGLE_USER, "[bob][bob-001-other] via hub", when=now)
+    fake_kaggle.add("stranger", "manual", when=now)
+    fake_kaggle.add("bobk", "errored", status="ERROR", when=now)
+    fake_kaggle.add("bobk", "yesterday", when=now - timedelta(days=2))
+    _sync(conn, registry, fake_kaggle)
+
+    q = status.quota_status(conn, registry.snapshot.team, "bob", now)
+    assert q.per_member == {"alice": 0, "bob": 2}
+    assert q.unattributed == 1
+    assert q.team_used == 3
+    assert q.synced_at is not None
+
+
+def test_public_best_merges_ledger_and_submissions(conn, registry, fake_kaggle):
+    fake_kaggle.add("bobk", "[bob][bob-001-other] a", score=0.5)
+    fake_kaggle.add("bobk", "[bob][bob-001-other] b", score=0.7)
+    fake_kaggle.add(HUB_KAGGLE_USER, "[alice][alice-001-base] c", score=0.6)
+    _sync(conn, registry, fake_kaggle)
+
+    best = status.public_best_scores(conn, registry.snapshot)
+    assert best["bob-001-other"] == 0.7
+    assert best["alice-001-base"] == 0.61  # ledger score beats the synced 0.6
+
+
+def test_experiment_summaries_sorted_with_weights_flag(conn, registry):
+    rows = status.experiment_summaries(conn, registry.snapshot)
+    assert [r.cv_macro_f1 for r in rows] == sorted((r.cv_macro_f1 for r in rows), reverse=True)
+    flags = {r.id: r.has_weights for r in rows}
+    assert flags == {"alice-001-base": True, "bob-001-other": False, "alice-002-ens": False}

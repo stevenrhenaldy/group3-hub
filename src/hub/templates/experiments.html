@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+{% from "macros.html" import verdict_badge with context %}
+{% block title %}Experiments{% endblock %}
+{% block content %}
+<h1 class="h3 mb-4">Experiments</h1>
+
+<form method="get" action="/experiments" class="row g-2 align-items-end mb-4">
+  <div class="col-sm-3">
+    <label for="owner" class="form-label small">Owner</label>
+    <select id="owner" name="owner" class="form-select form-select-sm">
+      <option value="">All</option>
+      {% for name in owners %}
+      <option value="{{ name }}"{% if name == owner %} selected{% endif %}>{{ name }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <div class="col-sm-3">
+    <label for="tag" class="form-label small">Tag</label>
+    <input id="tag" name="tag" type="text" class="form-control form-control-sm" value="{{ tag }}">
+  </div>
+  <div class="col-sm-3">
+    <label for="kind" class="form-label small">Kind</label>
+    <select id="kind" name="kind" class="form-select form-select-sm">
+      <option value="">All</option>
+      {% for option in ["model", "ensemble"] %}
+      <option value="{{ option }}"{% if option == kind %} selected{% endif %}>{{ option }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <div class="col-sm-3">
+    <button type="submit" class="btn btn-sm btn-primary">Apply</button>
+    <a href="/experiments" class="btn btn-sm btn-outline-secondary">Reset</a>
+  </div>
+</form>
+
+<div class="table-responsive">
+  <table class="table table-sm table-hover align-middle">
+    <thead>
+      <tr>
+        <th>Id</th>
+        <th>Owner</th>
+        <th>Kind</th>
+        <th class="text-end">CV macro-F1</th>
+        <th class="text-end">Public best</th>
+        <th class="text-end">Params (M)</th>
+        <th>Verdict</th>
+        <th>Tags</th>
+        <th>Conclusion</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for exp in rows %}
+      <tr>
+        <td><a href="/experiments/{{ exp.id }}" class="font-monospace">{{ exp.id }}</a></td>
+        <td>{{ exp.owner }}</td>
+        <td>{{ exp.kind }}</td>
+        <td class="text-end font-monospace">{{ exp.cv_macro_f1 | score }}</td>
+        <td class="text-end font-monospace">{{ exp.public_best | score }}</td>
+        <td class="text-end font-monospace">{{ exp.params | millions }}</td>
+        <td>{{ verdict_badge(exp.verdict) }}</td>
+        <td>
+          {% for tag in exp.tags %}
+          <span class="badge text-bg-dark border">{{ tag }}</span>
+          {% endfor %}
+        </td>
+        <td class="small">{{ exp.conclusion }}</td>
+      </tr>
+      {% else %}
+      <tr><td colspan="9" class="text-secondary">No experiments match.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

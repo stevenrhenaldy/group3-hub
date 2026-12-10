@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% block title %}My token{% endblock %}
+{% block content %}
+<h1 class="h3 mb-4">My token</h1>
+
+{% if new_token %}
+<div class="card border-success mb-4">
+  <div class="card-header text-success">New token created</div>
+  <div class="card-body">
+    <p class="small mb-2">
+      Run this on the machine where you use the <code>g3</code> CLI. The token is shown only once;
+      if you lose it, revoke it and create a new one.
+    </p>
+    <pre id="setup-command" class="code-box font-monospace small">mkdir -p ~/.config/g3 &amp;&amp; echo 'G3_TOKEN={{ new_token }}' &gt;&gt; ~/.config/g3/env &amp;&amp; chmod 600 ~/.config/g3/env</pre>
+    <button type="button" class="btn btn-sm btn-outline-light" data-copy="setup-command">Copy</button>
+  </div>
+</div>
+{% endif %}
+
+<div class="card mb-4">
+  <div class="card-header">Tokens</div>
+  <div class="table-responsive">
+    <table class="table table-sm align-middle mb-0">
+      <thead>
+        <tr>
+          <th>Prefix</th>
+          <th>Created (Taipei)</th>
+          <th>Last used (Taipei)</th>
+          <th>Status</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for token in tokens %}
+        <tr{% if token.revoked_at %} class="text-secondary"{% endif %}>
+          <td class="font-monospace">{{ token.prefix }}...</td>
+          <td>{{ token.created_at | taipei }}</td>
+          <td>{{ token.last_used_at | taipei }}</td>
+          <td>
+            {% if token.revoked_at %}
+            <span class="badge text-bg-secondary">revoked {{ token.revoked_at | taipei }}</span>
+            {% else %}
+            <span class="badge text-bg-success">active</span>
+            {% endif %}
+          </td>
+          <td class="text-end">
+            {% if not token.revoked_at %}
+            <form method="post" action="/me/tokens/{{ token.id }}/revoke">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <button type="submit" class="btn btn-sm btn-outline-danger">Revoke</button>
+            </form>
+            {% endif %}
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="5" class="text-secondary">No tokens yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<form method="post" action="/me/tokens" class="d-inline">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <button type="submit" class="btn btn-primary">Create token</button>
+</form>
+{% endblock %}

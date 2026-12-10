@@ -1,0 +1,149 @@
+{% extends "base.html" %}
+{% from "macros.html" import submissions_table, verdict_badge with context %}
+{% block title %}Dashboard{% endblock %}
+{% block content %}
+{% set q = quota %}
+<h1 class="h3 mb-4">Dashboard</h1>
+
+<div class="row g-4 mb-4">
+  <div class="col-lg-8">
+    <div class="card h-100">
+      <div class="card-header">Today's quota</div>
+      <div class="card-body">
+        <div class="d-flex justify-content-between small">
+          <span>Team submissions</span>
+          <span class="font-monospace">{{ q.team_used }} / {{ q.team_daily }}</span>
+        </div>
+        <div class="progress mb-3" role="progressbar" aria-label="Team submissions used">
+          <div class="progress-bar" style="width: {{ q.team_used | pct(q.team_daily) }}%"></div>
+        </div>
+
+        <div class="d-flex justify-content-between small">
+          <span>Extra pool</span>
+          <span class="font-monospace">{{ q.extras_used }} / {{ q.extra_pool }}</span>
+        </div>
+        <div class="progress mb-4" role="progressbar" aria-label="Extra pool used">
+          <div class="progress-bar bg-info" style="width: {{ q.extras_used | pct(q.extra_pool) }}%"></div>
+        </div>
+
+        <div class="row g-3">
+          <div class="col-md-7">
+            <table class="table table-sm mb-0">
+              <thead><tr><th>Member</th><th class="text-end">Today</th></tr></thead>
+              <tbody>
+                {% for name, count in q.per_member.items() %}
+                <tr{% if name == q.member %} class="table-active"{% endif %}>
+                  <td>{{ name }}</td>
+                  <td class="text-end font-monospace">{{ count }}</td>
+                </tr>
+                {% endfor %}
+                <tr>
+                  <td class="text-secondary">unattributed</td>
+                  <td class="text-end font-monospace">{{ q.unattributed }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="col-md-5">
+            <p class="mb-1 small text-secondary">You ({{ q.member }})</p>
+            {% if q.allowed %}
+            <span class="badge bg-success">can submit now</span>
+            {% else %}
+            <span class="badge bg-danger">cannot submit now</span>
+            {% endif %}
+            <p class="small mt-2 mb-0">{{ q.reason }}</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-lg-4">
+    <div class="card h-100">
+      <div class="card-header">Quota timing</div>
+      <ul class="list-group list-group-flush small">
+        <li class="list-group-item d-flex justify-content-between">
+          <span>Extra pool opens</span>
+          <span>{{ q.opens_at | taipei }}</span>
+        </li>
+        <li class="list-group-item d-flex justify-content-between">
+          <span>Opens in</span>
+          <span class="font-monospace" data-countdown="{{ q.opens_at.isoformat() }}"></span>
+        </li>
+        <li class="list-group-item d-flex justify-content-between">
+          <span>Kaggle day resets</span>
+          <span>{{ q.resets_at | taipei }}</span>
+        </li>
+        <li class="list-group-item d-flex justify-content-between">
+          <span>Resets in</span>
+          <span class="font-monospace" data-countdown="{{ q.resets_at.isoformat() }}"></span>
+        </li>
+      </ul>
+    </div>
+  </div>
+</div>
+
+<div class="row g-4 mb-4">
+  <div class="col-lg-8">
+    <div class="card h-100">
+      <div class="card-header d-flex justify-content-between">
+        <span>Latest submissions</span>
+        <a href="/submissions" class="small">all</a>
+      </div>
+      <div class="card-body">{{ submissions_table(recent) }}</div>
+    </div>
+  </div>
+
+  <div class="col-lg-4">
+    <div class="card h-100">
+      <div class="card-header d-flex justify-content-between">
+        <span>Top experiments by CV</span>
+        <a href="/experiments" class="small">all</a>
+      </div>
+      <div class="table-responsive">
+        <table class="table table-sm mb-0 align-middle">
+          <thead><tr><th>Id</th><th class="text-end">CV</th></tr></thead>
+          <tbody>
+            {% for exp in top %}
+            <tr>
+              <td>
+                <a href="/experiments/{{ exp.id }}" class="font-monospace small">{{ exp.id }}</a>
+                {{ verdict_badge(exp.verdict) }}
+              </td>
+              <td class="text-end font-monospace">{{ exp.cv_macro_f1 | score }}</td>
+            </tr>
+            {% else %}
+            <tr><td colspan="2" class="text-secondary">No experiments yet.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-header">Sync status</div>
+  <div class="card-body small">
+    <div class="row g-3">
+      <div class="col-md-4">
+        <div class="text-secondary">Registry</div>
+        <div class="font-monospace">{{ registry_commit[:7] if registry_commit else "not synced" }}</div>
+        <div>synced {{ registry_synced_at | taipei }}</div>
+      </div>
+      <div class="col-md-4">
+        <div class="text-secondary">Kaggle</div>
+        <div>synced {{ q.synced_at | taipei }}</div>
+      </div>
+      <div class="col-md-4">
+        <div class="text-secondary">Last Kaggle error</div>
+        {% if kaggle_sync_error %}
+        <div class="text-danger font-monospace text-break">{{ kaggle_sync_error }}</div>
+        {% else %}
+        <div>none</div>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

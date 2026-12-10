@@ -1,0 +1,90 @@
+# group3-hub
+
+Tracking website and automation API for the Group 3 results registry (private repo
+`stevenrhenaldy/deep-learning-final-group-3`). It is the only place holding the Cloudflare R2
+and Kaggle credentials; members use a personal token and never handle those keys.
+Design and data model: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+## Local development
+
+Requires Python 3.12 and a clone of the registry next to this repo (`../deep-learning-final-group-3`).
+
+```bash
+python3.12 -m venv .venv && source .venv/bin/activate
+pip install -e ../deep-learning-final-group-3 -e ".[dev]"
+mkdir -p data
+cat > .env <<'EOT'
+HUB_SESSION_SECRET=local-dev-only
+HUB_DEV_LOGIN=true
+HUB_BACKGROUND_TASKS=false
+EOT
+```
+
+Either keep the dev settings above, or fill `.env` with real tokens (see `.env.example`) and
+set `HUB_BACKGROUND_TASKS=true` to sync the registry and Kaggle for real. With
+`HUB_DEV_LOGIN=true`, `/dev-login?member=<name>` signs you in without GitHub. Never use that
+setting anywhere public.
+
+Run the app (the registry package must be importable and `G3_REPO` must point at the clone):
+
+```bash
+export G3_REPO="$PWD/../deep-learning-final-group-3"
+export PYTHONPATH="$G3_REPO/src"
+uvicorn --factory hub.main:create_app --reload   # http://127.0.0.1:8000
+```
+
+Tests: `pytest` (set `G3_TEST_REGISTRY` if the registry is not at `../deep-learning-final-group-3`).
+
+## Deployment (VPS with Docker)
+
+1. **Cloudflare R2**: create a bucket. Create an R2 API token with *Object Read & Write*
+   limited to that bucket. Note the account ID, access key ID and secret.
+2. **GitHub OAuth App** (Settings → Developer settings → OAuth Apps): homepage
+   `https://<hub-host>`, callback `https://<hub-host>/auth/callback`. Note client ID and secret.
+3. **Registry PAT**: fine-grained personal access token, resource owner `stevenrhenaldy`,
+   repository access *only* `deep-learning-final-group-3`, permission *Contents: Read-only*.
+   Also store it as the `REGISTRY_READ_TOKEN` repository secret of this repo (used by CI).
+4. **Kaggle**: log in as the account that will submit, go to kaggle.com → Settings → API →
+   *Create New Token*. Use the username and key from `kaggle.json`.
+5. **Cloudflare Tunnel**: Zero Trust → Networks → Tunnels → create a tunnel. Add a public
+   hostname `<hub-host>` with service `http://hub:8000`. Copy the tunnel token.
+6. **WAF rule**: Security → WAF → custom rule, expression
+   `(http.host eq "<hub-host>" and ip.src.country ne "TW")`, action *Block*.
+7. **On the VPS**:
+   ```bash
+   git clone <hub-repo-url> /opt/group3-hub && cd /opt/group3-hub
+   cp .env.example .env            # fill every value; generate HUB_SESSION_SECRET as described there
+   chmod 600 .env
+   mkdir -p data && sudo chown 1000:1000 data
+   docker compose up -d --build
+   docker compose logs -f hub      # wait for "Application startup complete"
+   ```
+   Check https://<hub-host>/healthz. It should return `{"ok": true}`.
+8. **Backups**: run `scripts/backup.sh` from cron. The crontab line is documented at the top of
+   that script. Local copies go to `backups/` (newest 14 kept). Off-site mirroring to R2 and a
+   NAS happens only if `rclone` is installed and `RCLONE_R2_REMOTE` / `RCLONE_NAS_TARGET` are set.
+9. **Updating**:
+   - Hub code or Dockerfile changed: `git pull && docker compose up -d --build`.
+   - Only registry (g3) code changed: `docker compose restart hub`. Registry *data* changes
+     are picked up automatically by the sync loop; g3 code is imported once per process.
+10. **Rotating secrets or revoking tokens**: change the value in `.env` (`chmod 600` again), then
+    `docker compose up -d` (a plain `restart` does not re-read `.env`). Rotate:
+    - `HUB_SESSION_SECRET`: logs everyone out.
+    - Registry PAT, Kaggle key, R2 token, GitHub OAuth secret: revoke the old one at its provider
+      after the new one works.
+    - Member API tokens: members manage their own tokens on `/me`.
+
+## Members
+
+1. Sign in with GitHub at https://<hub-host>.
+2. Open **My token** (`/me`) and create a token. It is shown once.
+3. Put it in your g3 config: `G3_TOKEN=...` in `~/.config/g3/env`.
+
+## Security notes
+
+- This repo is **public**. Never commit `.env`, `data/`, database files or tokens. `.gitignore`
+  covers them; check `git status` before every commit.
+- The hub publishes no port. Traffic enters only through the Cloudflare Tunnel.
+- The WAF rule allows only Taiwan. Keep it in place when editing the tunnel.
+- API tokens are stored as SHA-256 hashes; the raw token is shown once.
+- The registry token reaches git only through a per-command header, never via `.git/config`.

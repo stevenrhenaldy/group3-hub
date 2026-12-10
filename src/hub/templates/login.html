@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}Sign in{% endblock %}
+{% block content %}
+<div class="mx-auto text-center" style="max-width: 26rem;">
+  <h1 class="h3 mb-3">Group 3 hub</h1>
+  <p class="text-secondary">Sign in with the GitHub account listed for you in team.yaml.</p>
+  {% if github_enabled %}
+  <a class="btn btn-lg btn-light w-100" href="/auth/start?next={{ next_url | urlencode }}">Sign in with GitHub</a>
+  {% else %}
+  <div class="alert alert-warning">Login is not configured on this server.</div>
+  {% endif %}
+
+  {% if dev_members %}
+  <div class="card mt-4 text-start">
+    <div class="card-header small">Development login (enabled on this server only)</div>
+    <div class="list-group list-group-flush">
+      {% for name in dev_members %}
+      <a class="list-group-item list-group-item-action" href="/dev-login?member={{ name | urlencode }}">{{ name }}</a>
+      {% endfor %}
+    </div>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

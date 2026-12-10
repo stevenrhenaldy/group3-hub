@@ -1,0 +1,341 @@
+"""HTML pages (Jinja2 + Bootstrap 5 from CDN) and GitHub login.
+
+Templates live in src/hub/templates (base.html + one per page); static/ holds hub.css.
+Use `templates = Jinja2Templates(directory=Path(__file__).parent / "templates")`.
+Times are shown in Asia/Taipei (team.quota.timezone). Data comes from
+`request.app.state.registry.snapshot` and the db (deps.get_conn). Use hub.status
+(quota_status, experiment_summaries, public_best_scores) so pages match the API exactly.
+
+Routes:
+GET  /login            ?next= ; page with a "Sign in with GitHub" button; if
+                       settings.github_client_id is empty, show "login not configured".
+GET  /auth/start       ?next= ; state = secrets.token_urlsafe(24) stored in session with next;
+                       redirect to auth.github_authorize_url(settings, state)
+GET  /auth/callback    ?code&state ; verify state == session state (else 400 page);
+                       login = await auth.github_login_for_code(settings, code);
+                       member = snapshot.team.member_by_github(login); not a member -> 403 page
+                       naming the login; else session["member"] = member.name,
+                       session["csrf"] = auth.new_csrf_token(), redirect to next (only if it
+                       starts with "/" and not "//"; else "/").
+GET  /dev-login        ?member= ; only when settings.dev_login (else 404). Same session setup.
+POST /logout           CSRF-checked form; clears session; redirect "/login".
+GET  /                 dashboard (web_member): today's quota (team used / 20, extra pool,
+                       per-member counts, opens_at / resets_at in Taipei time), the 10 latest
+                       submissions, the 5 best experiments by CV, sync status
+                       (db meta registry_synced_at, registry_commit[:7], kaggle_synced_at,
+                       kaggle_sync_error).
+GET  /experiments      table: id (link), owner, kind, CV, public best, params (M), verdict,
+                       tags, conclusion; query filters ?owner=&tag=&kind=; sorted by CV desc.
+GET  /experiments/{id} record fields, CV per user / per K (cv.json), components (ensemble),
+                       weights files (weights.json), its submissions. 404 page if unknown.
+GET  /submissions      all submissions table (time Taipei, member, exp link, description,
+                       status, public score); ?member= filter.
+GET  /me               member's tokens (prefix, created, last used, revoked) + "Create token"
+                       form + revoke buttons; setup snippet for ~/.config/g3/env.
+POST /me/tokens        CSRF-checked; auth.issue_token; render /me with the raw token shown
+                       ONCE in a copyable box (do not redirect, do not store it in session).
+POST /me/tokens/{id}/revoke   CSRF-checked; db.revoke_token; redirect /me.
+
+Every page template extends base.html (navbar: Dashboard, Experiments, Submissions, My token,
+member name, logout form). All forms include a hidden `csrf` input from session["csrf"].
+"""
+
+from __future__ import annotations
+
+import secrets
+from datetime import datetime
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from fastapi import APIRouter, Depends, Form, Query, Request
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from fastapi.templating import Jinja2Templates
+from jinja2 import pass_context
+from jinja2.runtime import Context
+
+from hub import auth, db, status
+from hub.config import Settings
+from hub.deps import get_conn, get_registry, get_settings, optional_web_member, web_member
+from hub.registry import Registry
+
+router = APIRouter()
+
+templates = Jinja2Templates(directory=Path(__file__).parent / "templates")
+
+
+@pass_context
+def _taipei(context: Context, value: datetime | str | None) -> str:
+    """Format a datetime (or ISO string) in the team timezone as MM-DD HH:MM."""
+    if not value:
+        return "-"
+    if isinstance(value, str):
+        value = db.from_iso(value)
+    zone = ZoneInfo(context["request"].app.state.registry.snapshot.team.quota.timezone)
+    return value.astimezone(zone).strftime("%m-%d %H:%M")
+
+
+def _score(value: float | None) -> str:
+    return "-" if value is None else f"{value:.4f}"
+
+
+def _pct(part: int, whole: int) -> int:
+    """Percentage of `whole` used by `part`, capped at 100 (for progress bars)."""
+    return min(100, round(100 * part / whole)) if whole else 0
+
+
+def _millions(value: int) -> str:
+    return f"{value / 1_000_000:.3f}"
+
+
+def _megabytes(value: int) -> str:
+    return f"{value / 1_000_000:.1f}"
+
+
+templates.env.filters.update(
+    taipei=_taipei, score=_score, pct=_pct, millions=_millions, megabytes=_megabytes
+)
+
+
+def _render(
+    request: Request, name: str, status_code: int = 200, **context: object
+) -> HTMLResponse:
+    """Render a page with the session's member and csrf token available to base.html."""
+    context.update(
+        member=optional_web_member(request),
+        csrf=request.session.get("csrf", ""),
+    )
+    return templates.TemplateResponse(request, name, context, status_code=status_code)
+
+
+def _error_page(request: Request, status_code: int, title: str, message: str) -> HTMLResponse:
+    return _render(request, "error.html", status_code, title=title, message=message)
+
+
+def _safe_next(target: str) -> str:
+    """Only same-site paths. Rejects "//host" and "/\\host", which browsers treat as off-site."""
+    if target.startswith("/") and not target.startswith(("//", "/\\")):
+        return target
+    return "/"
+
+
+def _log_in(request: Request, member: str) -> None:
+    """Start a fresh session for `member` (clears old state, new csrf token)."""
+    request.session.clear()
+    request.session["member"] = member
+    request.session["csrf"] = auth.new_csrf_token()
+
+
+def _team_members(registry: Registry) -> list[str]:
+    return [m.name for m in registry.snapshot.team.members]
+
+
+# ----------------------------------------------------------------- login / logout
+
+
+@router.get("/login")
+def login_page(
+    request: Request,
+    next_url: str = Query("/", alias="next"),
+    settings: Settings = Depends(get_settings),
+    registry: Registry = Depends(get_registry),
+) -> HTMLResponse:
+    return _render(
+        request,
+        "login.html",
+        next_url=_safe_next(next_url),
+        github_enabled=bool(settings.github_client_id),
+        dev_members=_team_members(registry) if settings.dev_login else [],
+    )
+
+
+@router.get("/auth/start")
+def auth_start(
+    request: Request,
+    next_url: str = Query("/", alias="next"),
+    settings: Settings = Depends(get_settings),
+) -> Response:
+    if not settings.github_client_id:
+        return _error_page(request, 503, "Login not configured", "GitHub login is not set up on this hub.")
+    state = secrets.token_urlsafe(24)
+    request.session["oauth_state"] = state
+    request.session["oauth_next"] = _safe_next(next_url)
+    return RedirectResponse(auth.github_authorize_url(settings, state), status_code=303)
+
+
+@router.get("/auth/callback")
+async def auth_callback(
+    request: Request,
+    code: str = "",
+    state: str = "",
+    settings: Settings = Depends(get_settings),
+    registry: Registry = Depends(get_registry),
+) -> Response:
+    expected = request.session.pop("oauth_state", None)
+    if not expected or not code or not secrets.compare_digest(expected.encode(), state.encode()):
+        return _error_page(request, 400, "Login failed", "The login link is invalid or has expired. Please try again.")
+    try:
+        login = await auth.github_login_for_code(settings, code)
+    except auth.OAuthError:
+        return _error_page(request, 400, "Login failed", "GitHub did not complete the login. Please try again.")
+    member = registry.snapshot.team.member_by_github(login)
+    if member is None:
+        return _error_page(
+            request,
+            403,
+            "Not a team member",
+            f"The GitHub account {login} is not listed in team.yaml. "
+            "Ask an admin to add you to team.yaml.",
+        )
+    next_url = request.session.get("oauth_next", "/")
+    _log_in(request, member.name)
+    return RedirectResponse(next_url, status_code=303)
+
+
+@router.get("/dev-login")
+def dev_login(
+    request: Request,
+    member: str,
+    settings: Settings = Depends(get_settings),
+    registry: Registry = Depends(get_registry),
+) -> Response:
+    if not settings.dev_login:
+        return _error_page(request, 404, "Not found", "This page does not exist.")
+    if member not in _team_members(registry):
+        return _error_page(request, 403, "Not a team member", f"{member} is not a team member.")
+    _log_in(request, member)
+    return RedirectResponse("/", status_code=303)
+
+
+@router.post("/logout")
+def logout(request: Request, csrf: str = Form("")) -> Response:
+    if not auth.csrf_ok(request.session, csrf):
+        return _error_page(request, 403, "Form expired", "Please reload the page and try again.")
+    request.session.clear()
+    return RedirectResponse("/login", status_code=303)
+
+
+# ----------------------------------------------------------------- pages
+
+
+@router.get("/")
+def dashboard(
+    request: Request,
+    member: str = Depends(web_member),
+    conn=Depends(get_conn),
+    registry: Registry = Depends(get_registry),
+) -> HTMLResponse:
+    snapshot = registry.snapshot
+    return _render(
+        request,
+        "dashboard.html",
+        quota=status.quota_status(conn, snapshot.team, member, db.utcnow()),
+        recent=db.list_submissions(conn, limit=10),
+        top=status.experiment_summaries(conn, snapshot)[:5],
+        registry_commit=db.get_meta(conn, "registry_commit"),
+        registry_synced_at=db.get_meta(conn, "registry_synced_at"),
+        kaggle_sync_error=db.get_meta(conn, "kaggle_sync_error"),
+    )
+
+
+@router.get("/experiments", dependencies=[Depends(web_member)])
+def experiments_page(
+    request: Request,
+    owner: str = "",
+    tag: str = "",
+    kind: str = "",
+    conn=Depends(get_conn),
+    registry: Registry = Depends(get_registry),
+) -> HTMLResponse:
+    snapshot = registry.snapshot
+    rows = status.experiment_summaries(conn, snapshot)
+    if owner:
+        rows = [r for r in rows if r.owner == owner]
+    if kind:
+        rows = [r for r in rows if r.kind == kind]
+    if tag:
+        rows = [r for r in rows if tag in r.tags]
+    return _render(
+        request,
+        "experiments.html",
+        rows=rows,
+        owners=_team_members(registry),
+        owner=owner,
+        tag=tag,
+        kind=kind,
+    )
+
+
+@router.get("/experiments/{exp_id}", dependencies=[Depends(web_member)])
+def experiment_page(
+    request: Request,
+    exp_id: str,
+    conn=Depends(get_conn),
+    registry: Registry = Depends(get_registry),
+) -> HTMLResponse:
+    snapshot = registry.snapshot
+    exp = snapshot.experiments.get(exp_id)
+    if exp is None:
+        return _error_page(request, 404, "Experiment not found", f"There is no experiment {exp_id}.")
+    return _render(
+        request,
+        "experiment.html",
+        exp=exp,
+        public_best=status.public_best_scores(conn, snapshot).get(exp_id),
+        submissions=db.list_submissions(conn, exp_id=exp_id),
+        weight_files=(exp.weights or {}).get("files", []),
+    )
+
+
+@router.get("/submissions", dependencies=[Depends(web_member)])
+def submissions_page(
+    request: Request,
+    member: str = "",
+    conn=Depends(get_conn),
+    registry: Registry = Depends(get_registry),
+) -> HTMLResponse:
+    return _render(
+        request,
+        "submissions.html",
+        rows=db.list_submissions(conn, member=member or None),
+        members=_team_members(registry),
+        selected=member,
+    )
+
+
+@router.get("/me")
+def me_page(
+    request: Request,
+    member: str = Depends(web_member),
+    conn=Depends(get_conn),
+) -> HTMLResponse:
+    return _render(request, "me.html", tokens=db.list_tokens(conn, member), new_token=None)
+
+
+@router.post("/me/tokens")
+def create_token(
+    request: Request,
+    csrf: str = Form(""),
+    member: str = Depends(web_member),
+    conn=Depends(get_conn),
+) -> Response:
+    if not auth.csrf_ok(request.session, csrf):
+        return _error_page(request, 403, "Form expired", "Please reload the page and try again.")
+    raw = auth.issue_token(conn, member)
+    # Shown once in this response only; never stored in the session or redirected to.
+    return _render(
+        request, "me.html", tokens=db.list_tokens(conn, member), new_token=raw
+    )
+
+
+@router.post("/me/tokens/{token_id}/revoke")
+def revoke_token(
+    request: Request,
+    token_id: int,
+    csrf: str = Form(""),
+    member: str = Depends(web_member),
+    conn=Depends(get_conn),
+) -> Response:
+    if not auth.csrf_ok(request.session, csrf):
+        return _error_page(request, 403, "Form expired", "Please reload the page and try again.")
+    db.revoke_token(conn, member, token_id)
+    return RedirectResponse("/me", status_code=303)

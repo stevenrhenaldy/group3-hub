@@ -1,0 +1,77 @@
+{# Layout for every page; macros shared by pages live in macros.html. #}
+<!doctype html>
+<html lang="en" data-bs-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}{% endblock %} | Group 3 hub</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css">
+  <link rel="stylesheet" href="{{ url_for('static', path='hub.css') }}">
+</head>
+<body>
+<nav class="navbar navbar-expand-md border-bottom">
+  <div class="container">
+    <a class="navbar-brand fw-semibold" href="/">Group 3 hub</a>
+    {% if member %}
+    <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#main-nav" aria-controls="main-nav" aria-expanded="false" aria-label="Toggle navigation">
+      <span class="navbar-toggler-icon"></span>
+    </button>
+    <div class="collapse navbar-collapse" id="main-nav">
+      <ul class="navbar-nav me-auto">
+        {% for href, label in [("/", "Dashboard"), ("/experiments", "Experiments"), ("/submissions", "Submissions"), ("/me", "My token")] %}
+        <li class="nav-item">
+          <a class="nav-link{% if request.url.path == href %} active{% endif %}" href="{{ href }}">{{ label }}</a>
+        </li>
+        {% endfor %}
+      </ul>
+      <span class="navbar-text me-3">{{ member }}</span>
+      <form method="post" action="/logout" class="d-flex">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button type="submit" class="btn btn-sm btn-outline-secondary">Log out</button>
+      </form>
+    </div>
+    {% endif %}
+  </div>
+</nav>
+
+<main class="container py-4">
+  {% block content %}{% endblock %}
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+<script>
+  // Copy buttons: data-copy="<id of element>" copies that element's text.
+  document.querySelectorAll("[data-copy]").forEach(function (button) {
+    button.addEventListener("click", async function () {
+      const text = document.getElementById(button.dataset.copy).textContent.trim();
+      try {
+        await navigator.clipboard.writeText(text);
+        button.textContent = "Copied";
+      } catch (error) {
+        button.textContent = "Copy failed";
+      }
+    });
+  });
+
+  // Countdowns: <span data-countdown="<ISO time>" data-label="opens"></span>
+  function formatRemaining(ms) {
+    const total = Math.floor(ms / 1000);
+    const h = Math.floor(total / 3600);
+    const m = Math.floor((total % 3600) / 60);
+    const s = total % 60;
+    return h + "h " + String(m).padStart(2, "0") + "m " + String(s).padStart(2, "0") + "s";
+  }
+  function tickCountdowns() {
+    const now = Date.now();
+    document.querySelectorAll("[data-countdown]").forEach(function (el) {
+      const remaining = Date.parse(el.dataset.countdown) - now;
+      el.textContent = remaining > 0 ? "in " + formatRemaining(remaining) : "passed";
+    });
+  }
+  if (document.querySelector("[data-countdown]")) {
+    tickCountdowns();
+    setInterval(tickCountdowns, 1000);
+  }
+</script>
+</body>
+</html>

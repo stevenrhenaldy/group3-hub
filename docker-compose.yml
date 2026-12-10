@@ -1,0 +1,22 @@
+# Production stack. Only cloudflared talks to the internet (outbound tunnel); the hub has no
+# published port, so it cannot be reached except through the tunnel.
+services:
+  hub:
+    build: .
+    env_file: .env
+    volumes:
+      - ./data:/data
+    restart: unless-stopped
+    # For local debugging only, uncomment to reach the hub at http://127.0.0.1:8000
+    # (bound to the host's loopback, never a public interface). Keep this commented on the VPS.
+    # ports:
+    #   - "127.0.0.1:8000:8000"
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN}
+    restart: unless-stopped
+    depends_on:
+      - hub

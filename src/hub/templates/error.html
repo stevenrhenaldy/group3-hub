@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}{{ title }}{% endblock %}
+{% block content %}
+<div class="mx-auto text-center" style="max-width: 32rem;">
+  <h1 class="h3 mb-3">{{ title }}</h1>
+  <p class="text-secondary">{{ message }}</p>
+  <a class="btn btn-outline-secondary" href="{{ '/' if member else '/login' }}">{{ 'Back to the dashboard' if member else 'Go to sign in' }}</a>
+</div>
+{% endblock %}

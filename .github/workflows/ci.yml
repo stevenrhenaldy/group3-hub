@@ -1,0 +1,38 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      # The tests import the g3 package from the private registry repo.
+      # REGISTRY_READ_TOKEN is a repository secret: a fine-grained PAT with Contents: read-only
+      # on stevenrhenaldy/deep-learning-final-group-3 only.
+      - uses: actions/checkout@v5
+        with:
+          repository: stevenrhenaldy/deep-learning-final-group-3
+          token: ${{ secrets.REGISTRY_READ_TOKEN }}
+          path: registry
+          persist-credentials: false
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install
+        run: pip install -e ./registry -e ".[dev]"
+
+      - name: Test
+        env:
+          G3_TEST_REGISTRY: ${{ github.workspace }}/registry
+        run: pytest -q

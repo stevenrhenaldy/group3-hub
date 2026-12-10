@@ -1,0 +1,150 @@
+{% extends "base.html" %}
+{% from "macros.html" import submissions_table, verdict_badge with context %}
+{% block title %}{{ exp.record.id }}{% endblock %}
+{% block content %}
+{% set rec = exp.record %}
+{% set cv = exp.cv %}
+<nav aria-label="breadcrumb">
+  <ol class="breadcrumb small">
+    <li class="breadcrumb-item"><a href="/experiments">Experiments</a></li>
+    <li class="breadcrumb-item active font-monospace" aria-current="page">{{ rec.id }}</li>
+  </ol>
+</nav>
+
+<div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
+  <div>
+    <h1 class="h3 mb-1">{{ rec.title }}</h1>
+    <div class="text-secondary small">
+      <span class="font-monospace">{{ rec.id }}</span> &middot; owner {{ rec.owner }}
+      &middot; {{ rec.kind }} &middot; {{ rec.date }}
+      &middot; {{ verdict_badge(rec.verdict) }}
+    </div>
+  </div>
+  <div class="small text-end">
+    <div>{{ rec.params | millions }} M params</div>
+    {% if public_best is not none %}<div>public best {{ public_best | score }}</div>{% endif %}
+  </div>
+</div>
+
+<div class="row g-4">
+  <div class="col-lg-8">
+    <div class="card mb-4">
+      <div class="card-body">
+        <h2 class="h6 text-secondary">Hypothesis</h2>
+        <p>{{ rec.hypothesis }}</p>
+        <h2 class="h6 text-secondary">Conclusion</h2>
+        <p>{{ rec.conclusion }}</p>
+        <h2 class="h6 text-secondary">Inference</h2>
+        <p>{{ rec.inference }}</p>
+        {% if rec.reproduce %}
+        <h2 class="h6 text-secondary">Reproduce</h2>
+        <pre class="code-box font-monospace small mb-0">{{ rec.reproduce }}</pre>
+        {% endif %}
+      </div>
+    </div>
+
+    <div class="card mb-4">
+      <div class="card-header">Notes</div>
+      <div class="card-body">
+        {% if rec.notes %}
+        <div class="pre-wrap">{{ rec.notes }}</div>
+        {% else %}
+        <span class="text-secondary">No notes.</span>
+        {% endif %}
+      </div>
+    </div>
+
+    <div class="card mb-4">
+      <div class="card-header">Submissions of this experiment</div>
+      <div class="card-body">{{ submissions_table(submissions) }}</div>
+    </div>
+  </div>
+
+  <div class="col-lg-4">
+    <div class="card mb-4">
+      <div class="card-header">Details</div>
+      <ul class="list-group list-group-flush small">
+        <li class="list-group-item d-flex justify-content-between"><span>Seed</span><span>{{ rec.seed if rec.seed is not none else "-" }}</span></li>
+        <li class="list-group-item d-flex justify-content-between"><span>Idea issue</span><span>{{ rec.idea_issue or "-" }}</span></li>
+        <li class="list-group-item">
+          <div class="text-secondary mb-1">Tags</div>
+          {% for tag in rec.tags %}<span class="badge text-bg-dark border me-1">{{ tag }}</span>{% else %}-{% endfor %}
+        </li>
+        <li class="list-group-item">
+          <div class="text-secondary mb-1">Parents</div>
+          {% for parent in rec.parents %}<div><a href="/experiments/{{ parent }}" class="font-monospace">{{ parent }}</a></div>{% else %}-{% endfor %}
+        </li>
+        <li class="list-group-item">
+          <div class="text-secondary mb-1">Components</div>
+          {% for comp in rec.components %}
+          <div>
+            <a href="/experiments/{{ comp.id }}" class="font-monospace">{{ comp.id }}</a>
+            <span class="text-secondary">weight {{ comp.weight }}{% if comp.temperature != 1.0 %}, T {{ comp.temperature }}{% endif %}</span>
+          </div>
+          {% else %}-{% endfor %}
+        </li>
+      </ul>
+    </div>
+
+    <div class="card mb-4">
+      <div class="card-header">Cross-validation</div>
+      <div class="card-body small">
+        {% if cv %}
+        <table class="table table-sm mb-3">
+          <tbody>
+            <tr><th scope="row">Macro-F1</th><td class="text-end font-monospace">{{ cv.macro_f1 | score }}</td></tr>
+            <tr><th scope="row">Accuracy</th><td class="text-end font-monospace">{{ cv.accuracy | score }}</td></tr>
+          </tbody>
+        </table>
+        <div class="row g-3">
+          <div class="col-6">
+            <table class="table table-sm mb-0">
+              <thead><tr><th>User</th><th class="text-end">F1</th></tr></thead>
+              <tbody>
+                {% for user, value in cv.per_user.items() | sort %}
+                <tr><td>{{ user }}</td><td class="text-end font-monospace">{{ value | score }}</td></tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+          <div class="col-6">
+            <table class="table table-sm mb-0">
+              <thead><tr><th>K</th><th class="text-end">F1</th></tr></thead>
+              <tbody>
+                {% for k, value in cv.per_k.items() | sort %}
+                <tr><td>{{ k }}</td><td class="text-end font-monospace">{{ value | score }}</td></tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        </div>
+        {% else %}
+        <span class="text-secondary">No cv.json for this experiment.</span>
+        {% endif %}
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-header">Weights</div>
+      <div class="card-body small">
+        {% if weight_files %}
+        <table class="table table-sm mb-0">
+          <thead><tr><th>File</th><th class="text-end">MB</th><th>SHA-256</th></tr></thead>
+          <tbody>
+            {% for file in weight_files %}
+            <tr>
+              <td class="text-break">{{ file.name }}</td>
+              <td class="text-end font-monospace">{{ file.bytes | megabytes }}</td>
+              <td class="font-monospace">{{ file.sha256[:12] }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+        {% else %}
+        <span class="text-secondary">No weights uploaded.</span>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

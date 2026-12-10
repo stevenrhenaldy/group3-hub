@@ -1,0 +1,12 @@
+# Keep secrets, runtime data and local clutter out of the Docker build context.
+.env
+.env.*
+!.env.example
+data/
+backups/
+.git/
+**/__pycache__/
+*.egg-info/
+.pytest_cache/
+.venv/
+venv/

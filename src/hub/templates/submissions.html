@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% from "macros.html" import submissions_table with context %}
+{% block title %}Submissions{% endblock %}
+{% block content %}
+<h1 class="h3 mb-4">Submissions</h1>
+
+<form method="get" action="/submissions" class="row g-2 align-items-end mb-4">
+  <div class="col-sm-3">
+    <label for="member" class="form-label small">Member</label>
+    <select id="member" name="member" class="form-select form-select-sm">
+      <option value="">All</option>
+      {% for name in members %}
+      <option value="{{ name }}"{% if name == selected %} selected{% endif %}>{{ name }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <div class="col-sm-3">
+    <button type="submit" class="btn btn-sm btn-primary">Apply</button>
+  </div>
+</form>
+
+<div class="card">
+  <div class="card-body">{{ submissions_table(rows) }}</div>
+</div>
+{% endblock %}

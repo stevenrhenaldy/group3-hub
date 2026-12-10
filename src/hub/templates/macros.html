@@ -1,0 +1,41 @@
+{# Small building blocks shared by the page templates. #}
+
+{% macro verdict_badge(verdict) -%}
+  {%- set colours = {"positive": "success", "neutral": "secondary", "negative": "danger"} -%}
+  <span class="badge bg-{{ colours[verdict] }}">{{ verdict }}</span>
+{%- endmacro %}
+
+{% macro submissions_table(rows) -%}
+<div class="table-responsive">
+  <table class="table table-sm table-hover align-middle mb-0">
+    <thead>
+      <tr>
+        <th>Submitted (Taipei)</th>
+        <th>Member</th>
+        <th>Experiment</th>
+        <th>Description</th>
+        <th>Status</th>
+        <th class="text-end">Public</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in rows %}
+      <tr>
+        <td class="text-nowrap">{{ row.submitted_at | taipei }}</td>
+        <td>{{ row.member or "unattributed" }}</td>
+        <td>
+          {% if row.exp_id %}
+          <a href="/experiments/{{ row.exp_id }}" class="font-monospace">{{ row.exp_id }}</a>
+          {% else %}-{% endif %}
+        </td>
+        <td class="small">{{ row.description }}</td>
+        <td>{{ row.status }}</td>
+        <td class="text-end font-monospace">{{ row.public_score | score }}</td>
+      </tr>
+      {% else %}
+      <tr><td colspan="6" class="text-secondary">No submissions.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{%- endmacro %}
