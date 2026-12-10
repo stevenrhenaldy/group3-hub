@@ -1,10 +1,10 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from g3.quota import kaggle_day_start
 
 from hub import db, storage
-from tests.conftest import bearer
+from tests.conftest import HUB_KAGGLE_USER, bearer
 
 SHA = "ab" * 32
 ALICE_MODEL = "alice-001-base"
@@ -269,3 +269,66 @@ def test_weights_endpoints_answer_503_when_r2_is_not_configured(settings, regist
         response = c.post("/api/v1/weights/presign", json=body, headers=bearer(alice_token))
     assert response.status_code == 503
     assert "not configured" in response.json()["detail"]
+
+
+# ------------------------------------------------------------------ --force
+
+
+@pytest.fixture
+def morning(monkeypatch):
+    """A fixed time before the 21:00 Taipei open time, so the per-member rules apply."""
+    now = kaggle_day_start(datetime.now(timezone.utc)) + timedelta(hours=2)  # 10:00 Taipei
+    monkeypatch.setattr(db, "utcnow", lambda: now)
+    return now
+
+
+def _alice_used_her_share(fake_kaggle, when):
+    for i in range(3):  # 2 guaranteed + her one extra-pool slot
+        fake_kaggle.add(HUB_KAGGLE_USER, f"[alice][{ALICE_MODEL}] earlier {i}", when=when)
+
+
+def test_over_share_is_refused_without_force(client, alice_token, registry, fake_kaggle, morning):
+    _alice_used_her_share(fake_kaggle, morning)
+    response = client.post("/api/v1/submissions", json=_submit_body(registry), headers=bearer(alice_token))
+    assert response.status_code == 429
+    assert "one extra-pool slot" in response.json()["detail"]
+    assert fake_kaggle.submitted == []
+
+
+def test_force_dry_run_reports_forced_decision(client, alice_token, registry, fake_kaggle, morning):
+    _alice_used_her_share(fake_kaggle, morning)
+    body = _submit_body(registry, dry_run=True, force=True)
+    out = client.post("/api/v1/submissions", json=body, headers=bearer(alice_token)).json()
+    assert out["decision"]["allowed"] is True
+    assert out["decision"]["forced"] is True
+    assert out["decision"]["reason"].startswith("forced: ")
+    assert out["description"] == f"[alice][{ALICE_MODEL}] (forced) first try"
+    assert fake_kaggle.submitted == []
+
+
+def test_force_submits_marked_and_still_attributed(client, alice_token, registry, fake_kaggle, conn, morning):
+    _alice_used_her_share(fake_kaggle, morning)
+    body = _submit_body(registry, force=True)
+    response = client.post("/api/v1/submissions", json=body, headers=bearer(alice_token))
+    assert response.status_code == 200
+    [sent] = fake_kaggle.submitted
+    assert sent["description"] == f"[alice][{ALICE_MODEL}] (forced) first try"
+    mine = [r for r in db.list_submissions(conn, exp_id=ALICE_MODEL) if r.member == "alice"]
+    assert len(mine) == 4
+
+
+def test_force_is_a_no_op_when_allowed_anyway(client, alice_token, registry, fake_kaggle, morning):
+    body = _submit_body(registry, dry_run=True, force=True)
+    out = client.post("/api/v1/submissions", json=body, headers=bearer(alice_token)).json()
+    assert out["decision"]["forced"] is False
+    assert out["description"] == f"[alice][{ALICE_MODEL}] first try"
+
+
+def test_force_never_exceeds_the_team_limit(client, alice_token, registry, fake_kaggle, morning):
+    for _ in range(20):
+        fake_kaggle.add("bobk", f"[bob][{BOB_MODEL}] filler", when=morning)
+    body = _submit_body(registry, force=True)
+    response = client.post("/api/v1/submissions", json=body, headers=bearer(alice_token))
+    assert response.status_code == 429
+    assert "team limit reached" in response.json()["detail"]
+    assert fake_kaggle.submitted == []

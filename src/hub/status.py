@@ -28,6 +28,7 @@ class QuotaStatus:
     opens_at: datetime
     resets_at: datetime
     synced_at: str | None  # when the Kaggle mirror was last refreshed
+    forced: bool = False  # allowed only because the member passed --force
 
 
 @dataclass(frozen=True)
@@ -45,10 +46,15 @@ class ExperimentSummary:
     has_weights: bool
 
 
-def quota_status(conn: sqlite3.Connection, team: TeamConfig, member: str, now: datetime) -> QuotaStatus:
-    """Today's quota for `member`, from the synced submission mirror."""
+def quota_status(
+    conn: sqlite3.Connection, team: TeamConfig, member: str, now: datetime, *, force: bool = False
+) -> QuotaStatus:
+    """Today's quota for `member`, from the synced submission mirror.
+
+    `force` lets the member go past their daily share (see g3.quota.decide), never the team limit.
+    """
     counts = todays_counts(db.list_submissions(conn, since=kaggle_day_start(now)), now)
-    decision = decide(team.quota, counts, member, now)
+    decision = decide(team.quota, counts, member, now, force=force)
     return QuotaStatus(
         member=member,
         allowed=decision.allowed,
@@ -62,6 +68,7 @@ def quota_status(conn: sqlite3.Connection, team: TeamConfig, member: str, now: d
         opens_at=decision.opens_at_utc,
         resets_at=decision.resets_at_utc,
         synced_at=db.get_meta(conn, "kaggle_synced_at"),
+        forced=decision.forced,
     )
 
 

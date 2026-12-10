@@ -81,7 +81,7 @@ member (`None` = unattributed), fed to `g3.quota.decide`.
 | `POST /api/v1/weights/presign` | `{exp_id, filename, sha256, bytes}` → upload URL + headers, or `exists` |
 | `POST /api/v1/weights/complete` | `{key}` → verifies the object, records it, returns weights.json entry |
 | `GET /api/v1/experiments/{id}/weights` | presigned download URLs for a model / ensemble's models |
-| `POST /api/v1/submissions` | `{exp_id, message, test_sha256, dry_run}` → quota check + Kaggle submit |
+| `POST /api/v1/submissions` | `{exp_id, message, test_sha256, dry_run, force}` → quota check + Kaggle submit |
 
 Errors: `{"detail": "<human readable>"}` with 400/401/403/404/409/422/429/503.
 
@@ -101,11 +101,13 @@ Errors: `{"detail": "<human readable>"}` with 400/401/403/404/409/422/429/503.
    (the member's local bundle differs from main, or the hub has not synced yet).
 3. `g3.bundle.validate_bundle` must have no errors, else 422.
 4. Under a process-wide lock: fetch fresh Kaggle submissions, upsert them, compute today's
-   counts, `g3.quota.decide`.
+   counts, `g3.quota.decide(..., force=force)`. `force` overrides the member's daily share
+   before the open time (decision `forced: true`), never the team limit.
 5. `dry_run` → return the decision (allowed or not) without submitting; otherwise a refused
    decision → 429 with the reason.
 6. Write `<team_id>_submission.csv` (`filename,label`, `g3.data.test_filenames()` order,
-   `argmax(test_logits)`), submit with description `[<member>][<exp-id>] <message>`,
+   `argmax(test_logits)`), submit with description `[<member>][<exp-id>] <message>`
+   (`[<member>][<exp-id>] (forced) <message>` when forced),
    then sync again. Response includes the decision and description.
 
 ## Web pages (GitHub login required; member = `team.member_by_github(login)`)

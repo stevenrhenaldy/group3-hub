@@ -32,7 +32,10 @@ GET  /api/v1/experiments/{exp_id}/weights
                                 "url": storage.presign_get(key)}]}
           (for an ensemble: the files of every component model)
 POST /api/v1/submissions              body SubmitIn {exp_id, message (1..200 chars),
-                                                     test_sha256, dry_run: bool = False}
+                                                     test_sha256, dry_run: bool = False,
+                                                     force: bool = False}
+       force: go past the caller's daily share before the open time (never the team limit);
+       a forced submission's description reads "[member][exp_id] (forced) message".
        Steps 1-6 of docs/ARCHITECTURE.md "Submission rules". Use
        request.app.state.submit_lock (threading.Lock) around steps 4-6. Kaggle failures -> 503
        with the error text. Team without team_id -> 503.
@@ -96,6 +99,7 @@ class QuotaOut(BaseModel):
     opens_at: datetime
     resets_at: datetime
     synced_at: str | None
+    forced: bool = False
 
 
 class ExperimentOut(BaseModel):
@@ -164,6 +168,7 @@ class SubmitIn(BaseModel):
     message: str = Field(min_length=1, max_length=200)
     test_sha256: str
     dry_run: bool = False
+    force: bool = False  # take a slot beyond the daily share before the open time
 
 
 class SubmitOut(BaseModel):
@@ -336,11 +341,12 @@ def submit(
 
     logits = registry.test_logits(body.exp_id)
     predicted_counts = np.bincount(logits.argmax(axis=1), minlength=N_CLASSES).tolist()
-    description = f"[{member}][{body.exp_id}] {body.message}"
 
     with request.app.state.submit_lock:
         _sync_mirror(conn, kaggle, registry, settings.kaggle_username)
-        decision = status.quota_status(conn, team, member, db.utcnow())
+        decision = status.quota_status(conn, team, member, db.utcnow(), force=body.force)
+        forced = " (forced)" if decision.forced else ""
+        description = f"[{member}][{body.exp_id}]{forced} {body.message}"
         # A dry run reports the decision either way; only a real submission is refused.
         if not body.dry_run:
             if not decision.allowed:
