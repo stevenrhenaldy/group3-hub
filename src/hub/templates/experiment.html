@@ -124,6 +124,42 @@
       </div>
     </div>
 
+    {% if bench %}
+    {% set c = bench.comparison %}
+    <div class="card mb-4">
+      <div class="card-header d-flex justify-content-between align-items-center">
+        <span>vs {{ "runner-up" if bench.is_leader else "best CV" }}</span>
+        {% set colours = {"better": "success", "tie": "secondary", "worse": "danger"} %}
+        <span class="badge bg-{{ colours[c.verdict] }}">{{ c.verdict }}</span>
+      </div>
+      <div class="card-body small">
+        <p class="mb-2">
+          <a href="/experiments/{{ bench.other }}" class="font-monospace">{{ bench.other }}</a><br>
+          This one wins on <strong>{{ c.wins }} of {{ c.per_user | length }}</strong> users. CV gap
+          <span class="font-monospace">{{ "%+.4f" | format(c.delta) }}</span>, 95% interval
+          <span class="font-monospace">{{ "%+.4f" | format(c.ci[0]) }} .. {{ "%+.4f" | format(c.ci[1]) }}</span>.
+        </p>
+        <table class="table table-sm mb-2">
+          <thead><tr><th>User</th><th class="text-end">This</th><th class="text-end">Other</th><th class="text-end">Diff</th></tr></thead>
+          <tbody>
+            {% for user, (mine, theirs) in c.per_user.items() %}
+            <tr>
+              <td>{{ user }}</td>
+              <td class="text-end font-monospace">{{ mine | score }}</td>
+              <td class="text-end font-monospace">{{ theirs | score }}</td>
+              <td class="text-end font-monospace {{ 'text-success' if mine > theirs else ('text-danger' if mine < theirs else '') }}">{{ "%+.4f" | format(mine - theirs) }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+        <p class="text-secondary mb-0">
+          Paired bootstrap over users and their windows (<code>g3 compare</code>). "tie" means the
+          interval includes 0: the CV gap is within noise, and the public leaderboard cannot settle it either.
+        </p>
+      </div>
+    </div>
+    {% endif %}
+
     <div class="card">
       <div class="card-header">Weights</div>
       <div class="card-body small">

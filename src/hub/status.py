@@ -2,16 +2,25 @@
 
 from __future__ import annotations
 
+import functools
+import importlib.util
+import logging
 import sqlite3
 from dataclasses import dataclass
 from datetime import datetime
+from pathlib import Path
+from typing import Any
 
+import g3.data
+import numpy as np
 from g3.config import TeamConfig
 from g3.quota import decide, kaggle_day_start
 
 from hub import db
 from hub.kaggle_sync import todays_counts
 from hub.registry import Snapshot
+
+log = logging.getLogger("hub")
 
 
 @dataclass(frozen=True)
@@ -124,3 +133,44 @@ def ranked(rows: list[ExperimentSummary], by: str) -> list[ExperimentSummary]:
         return (a is None, -(a or 0.0), b is None, -(b or 0.0), row.id)
 
     return sorted(rows, key=key)
+
+
+@dataclass(frozen=True)
+class Benchmark:
+    """An experiment compared with the best other experiment by CV (g3.compare)."""
+    other: str  # the best CV experiment, or the runner-up when this one is the best
+    is_leader: bool  # this experiment has the best CV
+    comparison: Any  # g3.compare.Comparison: this experiment (a) vs other (b)
+
+
+def benchmark(snapshot: Snapshot, exp_id: str) -> Benchmark | None:
+    """Paired CV comparison of exp_id with the best other experiment by CV; None if impossible."""
+    if importlib.util.find_spec("g3.compare") is None:  # registry checkout older than g3 compare
+        return None
+    scores = {
+        eid: (exp.cv or {}).get("macro_f1") for eid, exp in snapshot.experiments.items()
+    }
+    others = [(f1, eid) for eid, f1 in scores.items() if eid != exp_id and f1 is not None]
+    mine = snapshot.experiments[exp_id]
+    if not others or scores[exp_id] is None:
+        return None
+    best_f1, other = max(others)
+    theirs = snapshot.experiments[other]
+    try:
+        comparison = _compare_bundles(
+            mine.path, (mine.cv or {}).get("oof_sha256"), theirs.path, (theirs.cv or {}).get("oof_sha256")
+        )
+    except (OSError, ValueError) as exc:
+        log.warning("cannot compare %s with %s: %s", exp_id, other, exc)
+        return None
+    return Benchmark(other=other, is_leader=scores[exp_id] >= best_f1, comparison=comparison)
+
+
+@functools.lru_cache(maxsize=256)
+def _compare_bundles(path_a: Path, sha_a: str | None, path_b: Path, sha_b: str | None):
+    """Cached by the logits' sha256 (from cv.json), so a changed bundle is compared afresh."""
+    from g3.compare import compare
+
+    oof_a = np.load(path_a / "oof_logits.npy", allow_pickle=False)
+    oof_b = np.load(path_b / "oof_logits.npy", allow_pickle=False)
+    return compare(oof_a, oof_b, g3.data.load_folds())

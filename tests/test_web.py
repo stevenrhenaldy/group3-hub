@@ -379,3 +379,18 @@ def test_experiments_page_ranks_by_public_score(client, conn):
     assert order == sorted(order)
     assert 'href="?sort=cv&amp;owner="' in page  # header links keep the other filters
     assert client.get("/experiments", params={"sort": "nonsense"}).status_code == 200
+
+
+def test_experiment_page_compares_with_the_best_cv(client, registry):
+    snapshot = registry.snapshot
+    by_cv = sorted(snapshot.experiments, key=lambda e: -snapshot.experiments[e].cv["macro_f1"])
+    leader, other = by_cv[0], by_cv[-1]
+    _login(client)
+
+    page = client.get(f"/experiments/{other}").text
+    assert "vs best CV" in page
+    assert f'href="/experiments/{leader}"' in page
+    assert "95% interval" in page and "users" in page
+
+    page = client.get(f"/experiments/{leader}").text
+    assert "vs runner-up" in page

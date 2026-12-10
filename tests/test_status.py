@@ -1,5 +1,7 @@
 from datetime import datetime, timedelta, timezone
 
+import pytest
+
 from hub import db, kaggle_sync, status
 from tests.conftest import HUB_KAGGLE_USER
 
@@ -55,3 +57,16 @@ def test_ranked_by_either_score_with_ties_and_missing_scores_last():
             _summary("d", 0.60, 0.72), _summary("e", 0.62, 0.70)]
     assert [r.id for r in status.ranked(rows, "cv")] == ["b", "e", "d", "a", "c"]
     assert [r.id for r in status.ranked(rows, "public")] == ["c", "d", "b", "e", "a"]
+
+
+def test_benchmark_compares_with_the_best_other_experiment(registry):
+    snapshot = registry.snapshot
+    scores = {e: x.cv["macro_f1"] for e, x in snapshot.experiments.items()}
+    leader = max(scores, key=scores.get)
+    other = min(scores, key=scores.get)
+
+    bench = status.benchmark(snapshot, other)
+    assert (bench.other, bench.is_leader) == (leader, False)
+    assert bench.comparison.delta == pytest.approx(scores[other] - scores[leader], abs=1e-4)
+    assert status.benchmark(snapshot, leader).is_leader
+    assert status.benchmark(snapshot, other) is not None  # cached second call

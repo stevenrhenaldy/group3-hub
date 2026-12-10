@@ -29,7 +29,8 @@ GET  /experiments      table: id (link), owner, kind, CV, public best, params (M
                        tags, conclusion; query filters ?owner=&tag=&kind=; ranked by
                        ?sort=cv (default) or ?sort=public, best first.
 GET  /experiments/{id} record fields, CV per user / per K (cv.json), components (ensemble),
-                       weights files (weights.json), its submissions. 404 page if unknown.
+                       weights files (weights.json), its submissions, and status.benchmark:
+                       a paired comparison with the best other experiment by CV. 404 if unknown.
 GET  /submissions      all submissions table (time Taipei, member, exp link, description,
                        status, public score); ?member= filter. Rows that
                        kaggle_sync.needs_experiment and that the viewer submitted (any row for
@@ -325,6 +326,7 @@ def experiment_page(
         public_best=status.public_best_scores(conn, snapshot).get(exp_id),
         submissions=db.list_submissions(conn, exp_id=exp_id),
         weight_files=(exp.weights or {}).get("files", []),
+        bench=status.benchmark(snapshot, exp_id),
     )
 
 
