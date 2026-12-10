@@ -227,8 +227,10 @@ def attribute(
         member = known.name if known else None
         exp_id = prefix_exp
 
-    if exp_id is None:
-        entry = next((e for e in ledger if e.file_name == raw.file_name), None)
+    if exp_id is None:  # pre-registry submission: exact Kaggle id first, then the file name
+        entry = next((e for e in ledger if e.kaggle_ref == raw.ref), None) or next(
+            (e for e in ledger if e.file_name is not None and e.file_name == raw.file_name), None
+        )
         if entry is not None:
             exp_id = entry.exp_id
             if member is None:

@@ -36,7 +36,7 @@ def test_load_builds_snapshot(registry):
     assert base.weights is not None and base.weights["files"][0]["name"] == "model_u1.pt"
     assert snapshot.experiments["bob-001-other"].weights is None
     assert snapshot.team.competition
-    assert [e.exp_id for e in snapshot.ledger] == ["alice-001-base"]
+    assert [e.exp_id for e in snapshot.ledger] == ["alice-001-base", "bob-001-other"]
     assert snapshot.commit == ""  # the fixture registry is not a git repository
 
 

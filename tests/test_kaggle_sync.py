@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import csv
 import os
 from collections import Counter
@@ -304,3 +305,14 @@ def test_http_errors_become_readable_kaggle_errors(settings, status, fragment):
     client._api = SimpleNamespace(build_kaggle_client=lambda: contextlib.nullcontext(kaggle))
     with pytest.raises(KaggleError, match=fragment):
         client.list_submissions("c")
+
+
+@pytest.mark.parametrize(("file_name", "description", "exp_id"), [
+    ("submission.csv", "plain", "bob-001-other"),  # a generic file name: the Kaggle id decides
+    ("old.csv", "plain", "bob-001-other"),  # the exact id wins over a file-name entry
+    ("submission.csv", "[alice][alice-001-base] m", "alice-001-base"),  # a prefix still wins
+])
+def test_attribute_matches_ledger_by_kaggle_ref(registry, file_name, description, exp_id):
+    raw = dataclasses.replace(_raw(description, "stranger", file_name), ref=777)
+    row = attribute(raw, registry.snapshot.team, registry.snapshot.ledger, HUB_USER)
+    assert row.exp_id == exp_id

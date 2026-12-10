@@ -82,7 +82,8 @@ def fake_registry(tmp_path, monkeypatch) -> Path:
     (root / "team.yaml").write_text(yaml.safe_dump(team))
     (root / "ledger").mkdir()
     (root / "ledger" / "pre_registry_submissions.yaml").write_text(yaml.safe_dump([
-        {"file_name": "old.csv", "member": "alice", "exp_id": "alice-001-base", "public_score": 0.61}
+        {"file_name": "old.csv", "member": "alice", "exp_id": "alice-001-base", "public_score": 0.61},
+        {"kaggle_ref": 777, "member": "bob", "exp_id": "bob-001-other", "public_score": 0.55},
     ]))
     monkeypatch.setenv("G3_REPO", str(root))
     _clear_g3_caches()
