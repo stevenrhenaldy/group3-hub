@@ -121,4 +121,6 @@ Errors: `{"detail": "<human readable>"}` with 400/401/403/404/409/422/429/503.
 - Session cookie: signed (`HUB_SESSION_SECRET`), `SameSite=Lax`, `Secure` when the base URL
   is https. State-changing web forms check a per-session CSRF token.
 - The registry token is passed to git via an `http.extraHeader`, never written to `.git/config`.
-- Network: Cloudflare Tunnel (no open port) + a Cloudflare WAF rule allowing only Taiwan.
+- Network: Cloudflare proxied DNS with a WAF rule allowing only Taiwan → SafeLine (reverse
+  proxy/WAF on the VPS) → the hub over the `safeline-link` Docker network. The hub's port is
+  published on loopback only.

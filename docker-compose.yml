@@ -1,25 +1,28 @@
-# Production stack. Only cloudflared talks to the internet (outbound tunnel); the hub has no
-# published port, so it cannot be reached except through the tunnel.
+# Production deployment.
+# Traffic: Cloudflare (proxied DNS, Taiwan-only WAF rule) -> SafeLine -> g3-hub:8000 over the
+# external safeline-link network. The published port is loopback-only, for debugging on the VPS.
 services:
   hub:
     # Prebuilt image from GHCR (`docker compose pull`); `build: .` lets you build it locally
     # instead with `docker compose up -d --build`.
-    image: ghcr.io/stevenrhenaldy/group3-hub:latest
+    image: ghcr.io/stevenrhenaldy/group3-hub:${HUB_IMAGE_TAG:-latest}
     build: .
+    container_name: g3-hub
     env_file: .env
     volumes:
       - ./data:/data
+    ports:
+      - "127.0.0.1:${HUB_PORT:-8000}:8000"
+    networks:
+      - default
+      - safeline-link
     restart: unless-stopped
-    # For local debugging only, uncomment to reach the hub at http://127.0.0.1:8000
-    # (bound to the host's loopback, never a public interface). Keep this commented on the VPS.
-    # ports:
-    #   - "127.0.0.1:8000:8000"
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
 
-  cloudflared:
-    image: cloudflare/cloudflared:latest
-    command: tunnel --no-autoupdate run
-    environment:
-      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN}
-    restart: unless-stopped
-    depends_on:
-      - hub
+networks:
+  safeline-link:
+    external: true

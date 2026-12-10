@@ -36,7 +36,8 @@ fi
 export G3_REPO="$HUB_REGISTRY_DIR"
 export PYTHONPATH="$HUB_REGISTRY_DIR/src${PYTHONPATH:+:$PYTHONPATH}"
 
-# --forwarded-allow-ips "*" is safe only because the hub publishes no port: the only peer
-# that can reach it is the cloudflared container on the compose network.
+# --forwarded-allow-ips "*": the hub is reachable only from SafeLine (safeline-link network)
+# and the VPS loopback, and it uses forwarded headers only for client IPs in the access log
+# (redirects are built from HUB_BASE_URL), so a spoofed header cannot change behaviour.
 exec uvicorn --factory hub.main:create_app --host 0.0.0.0 --port 8000 \
     --proxy-headers --forwarded-allow-ips "*"

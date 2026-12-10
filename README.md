@@ -37,6 +37,13 @@ Tests: `pytest` (set `G3_TEST_REGISTRY` if the registry is not at `../deep-learn
 
 ## Deployment (VPS with Docker)
 
+Traffic path: Cloudflare (proxied DNS, Taiwan-only WAF rule) → a reverse proxy on the VPS
+(SafeLine) → the hub over the external `safeline-link` Docker network. The hub's port is
+published on loopback only. The image is `ghcr.io/stevenrhenaldy/group3-hub` (`latest` or a
+`sha-<commit>` tag).
+
+### Prerequisites
+
 1. **Cloudflare R2**: create a bucket. Create an R2 API token with *Object Read & Write*
    limited to that bucket. Note the account ID, access key ID and secret.
 2. **GitHub OAuth App** (Settings → Developer settings → OAuth Apps): homepage
@@ -46,38 +53,40 @@ Tests: `pytest` (set `G3_TEST_REGISTRY` if the registry is not at `../deep-learn
    Also store it as the `REGISTRY_READ_TOKEN` repository secret of this repo (used by CI).
 4. **Kaggle**: log in as the account that will submit, go to kaggle.com → Settings → API →
    *Create New Token*. Use the username and key from `kaggle.json`.
-5. **Cloudflare Tunnel**: Zero Trust → Networks → Tunnels → create a tunnel. Add a public
-   hostname `<hub-host>` with service `http://hub:8000`. Copy the tunnel token.
-6. **WAF rule**: Security → WAF → custom rule, expression
+5. **Cloudflare DNS + WAF**: a *proxied* (orange cloud) record for `<hub-host>` pointing at the
+   VPS, and Security → WAF → custom rule
    `(http.host eq "<hub-host>" and ip.src.country ne "TW")`, action *Block*.
-7. **On the VPS**:
-   ```bash
-   git clone <hub-repo-url> /opt/group3-hub && cd /opt/group3-hub
-   cp .env.example .env            # fill every value; generate HUB_SESSION_SECRET as described there
-   chmod 600 .env
-   mkdir -p data && sudo chown 1000:1000 data
-   docker compose pull hub         # the image is ghcr.io/stevenrhenaldy/group3-hub:latest
-   docker compose up -d
-   docker compose logs -f hub      # wait for "Application startup complete"
-   ```
-   Check https://<hub-host>/healthz. It should return `{"ok": true}`.
-   If the GHCR package is private, log the VPS in once first with a classic PAT that has
+6. **GHCR access**: if the package is private, log the VPS in once with a classic PAT that has
    only `read:packages`: `echo <pat> | docker login ghcr.io -u stevenrhenaldy --password-stdin`.
-8. **Backups**: run `scripts/backup.sh` from cron. The crontab line is documented at the top of
-   that script. Local copies go to `backups/` (newest 14 kept). Off-site mirroring to R2 and a
-   NAS happens only if `rclone` is installed and `RCLONE_R2_REMOTE` / `RCLONE_NAS_TARGET` are set.
-9. **Updating**:
-   - Hub code or Dockerfile changed: build and push a new image from a dev machine
-     (`docker build -t ghcr.io/stevenrhenaldy/group3-hub:latest . && docker push ghcr.io/stevenrhenaldy/group3-hub:latest`),
-     then on the VPS `git pull && docker compose pull hub && docker compose up -d`.
-   - Only registry (g3) code changed: `docker compose restart hub`. Registry *data* changes
-     are picked up automatically by the sync loop; g3 code is imported once per process.
-10. **Rotating secrets or revoking tokens**: change the value in `.env` (`chmod 600` again), then
-    `docker compose up -d` (a plain `restart` does not re-read `.env`). Rotate:
-    - `HUB_SESSION_SECRET`: logs everyone out.
-    - Registry PAT, Kaggle key, R2 token, GitHub OAuth secret: revoke the old one at its provider
-      after the new one works.
-    - Member API tokens: members manage their own tokens on `/me`.
+
+### Run
+
+```bash
+git clone https://github.com/stevenrhenaldy/group3-hub.git /opt/group3-hub && cd /opt/group3-hub
+cp .env.example .env && chmod 600 .env   # fill every value; generate HUB_SESSION_SECRET as described there
+mkdir -p data && sudo chown 1000:1000 data
+docker compose pull hub && docker compose up -d
+docker compose logs -f hub               # wait for "Application startup complete"
+```
+
+Point the reverse proxy at `http://g3-hub:8000`, then check https://<hub-host>/healthz. It
+should return `{"ok": true}`.
+
+### Operating
+
+- **Backups**: run `scripts/backup.sh` from cron (the crontab line is at the top of that script).
+  Local copies go to `backups/` (newest 14 kept); off-site mirroring to R2 and a NAS happens
+  only if `rclone` is installed and `RCLONE_R2_REMOTE` / `RCLONE_NAS_TARGET` are set.
+- **Updating**: build and push a new image from a dev machine
+  (`docker build -t ghcr.io/stevenrhenaldy/group3-hub:latest . && docker push ghcr.io/stevenrhenaldy/group3-hub:latest`),
+  then on the VPS `docker compose pull hub && docker compose up -d`. If only registry (g3) code
+  changed, `docker compose restart hub` is enough (registry *data* is picked up by the sync loop).
+- **Rotating secrets**: change the value in `.env`, then `docker compose up -d` (a plain
+  `restart` does not re-read `.env`).
+  - `HUB_SESSION_SECRET`: logs everyone out.
+  - Registry PAT, Kaggle key, R2 token, GitHub OAuth secret: revoke the old one at its provider
+    after the new one works.
+  - Member API tokens: members manage their own tokens on `/me`.
 
 ## Members
 
@@ -89,7 +98,7 @@ Tests: `pytest` (set `G3_TEST_REGISTRY` if the registry is not at `../deep-learn
 
 - This repo is **public**. Never commit `.env`, `data/`, database files or tokens. `.gitignore`
   covers them; check `git status` before every commit.
-- The hub publishes no port. Traffic enters only through the Cloudflare Tunnel.
-- The WAF rule allows only Taiwan. Keep it in place when editing the tunnel.
+- The hub's port is published on loopback only; the public way in is Cloudflare → SafeLine.
+  Keep the DNS record proxied and the Taiwan-only WAF rule in place.
 - API tokens are stored as SHA-256 hashes; the raw token is shown once.
 - The registry token reaches git only through a per-command header, never via `.git/config`.
