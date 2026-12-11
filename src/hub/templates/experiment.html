@@ -23,6 +23,7 @@
   <div class="small text-end">
     <div>{{ rec.params | millions }} M params</div>
     {% if public_best is not none %}<div>public best {{ public_best | score }}</div>{% endif %}
+    <a href="{{ code_url }}" class="btn btn-sm btn-outline-light mt-2" target="_blank" rel="noopener">Code on GitHub</a>
   </div>
 </div>
 

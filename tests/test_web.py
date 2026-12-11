@@ -435,3 +435,13 @@ def test_me_page_shows_where_each_token_came_from(client, conn):
     _login(client)
     page = client.get("/me").text
     assert "g3 auth on gpu-box" in page and "g3 auth" in page
+
+
+def test_experiment_page_links_to_the_code_folder_on_github(client, fake_registry):
+    _login(client)
+    repo = "https://github.com/stevenrhenaldy/deep-learning-final-group-3/tree/main"
+    assert f'href="{repo}/results/alice/alice-001-base/code"' in client.get("/experiments/alice-001-base").text
+    import shutil
+
+    shutil.rmtree(fake_registry / "results" / "bob" / "bob-001-other" / "code")
+    assert f'href="{repo}/results/bob/bob-001-other"' in client.get("/experiments/bob-001-other").text

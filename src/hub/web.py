@@ -30,9 +30,9 @@ GET  /experiments      table: id (link), owner, kind, CV, public best, params (M
                        ?sort=cv (default) or ?sort=public, best first.
 GET  /experiments/{id} record fields, CV per user / per K (cv.json), components (ensemble),
                        weights files (weights.json), its submissions, status.benchmark (a paired
-                       comparison with the best other experiment by CV) and submissions filed
-                       under another name with the same predictions (status.same_predictions).
-                       404 if unknown.
+                       comparison with the best other experiment by CV), submissions filed
+                       under another name with the same predictions (status.same_predictions)
+                       and a link to the bundle's code/ folder on GitHub. 404 if unknown.
 GET  /final            status.final_status: the shortlist for the two final picks, what each
                        still needs (weights in R2, inference script), who has to upload what,
                        the test-prediction agreement between candidates, and the deadline.
@@ -58,7 +58,7 @@ from __future__ import annotations
 import secrets
 from datetime import datetime
 from pathlib import Path
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, Form, Query, Request
@@ -143,6 +143,13 @@ def _log_in(request: Request, member: str) -> None:
     request.session.clear()
     request.session["member"] = member
     request.session["csrf"] = auth.new_csrf_token()
+
+
+def _code_url(settings: Settings, exp_path: Path) -> str:
+    """The bundle's code/ folder (or the bundle itself without one) on GitHub, on the synced branch."""
+    folder = exp_path / "code" if (exp_path / "code").is_dir() else exp_path
+    relative = folder.resolve().relative_to(settings.registry_dir.resolve()).as_posix()
+    return f"https://github.com/{settings.registry_repo}/tree/{quote(settings.registry_branch)}/{quote(relative)}"
 
 
 def _team_members(registry: Registry) -> list[str]:
@@ -319,6 +326,7 @@ def experiment_page(
     exp_id: str,
     conn=Depends(get_conn),
     registry: Registry = Depends(get_registry),
+    settings: Settings = Depends(get_settings),
 ) -> HTMLResponse:
     snapshot = registry.snapshot
     exp = snapshot.experiments.get(exp_id)
@@ -337,6 +345,7 @@ def experiment_page(
         same_elsewhere=[p for p in same if p.exp_id != exp_id],
         weight_files=(exp.weights or {}).get("files", []),
         bench=status.benchmark(snapshot, exp_id),
+        code_url=_code_url(settings, exp.path),
     )
 
 
