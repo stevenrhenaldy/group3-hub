@@ -14,6 +14,8 @@ Public interface:
         A submission CSV (`filename,label`) -> one digit per test file in `filenames` order.
         ValueError if a file is missing, repeated or unknown, or a label is not a class.
 
+    decode(labels) -> numpy.ndarray     the stored digit string as class indices
+
     bundle_labels(snapshot) -> dict[str, numpy.ndarray]
         exp_id -> argmax(test_logits) for every experiment whose test logits load.
 
@@ -63,6 +65,11 @@ def parse_labels(text: str, filenames: Sequence[str]) -> str:
     return "".join(by_name[name] for name in filenames)
 
 
+def decode(labels: str) -> np.ndarray:
+    """A stored label string (one digit per test file) as an array of class indices."""
+    return np.frombuffer(labels.encode("ascii"), dtype=np.uint8) - ord("0")
+
+
 def bundle_labels(snapshot) -> dict[str, np.ndarray]:
     """argmax(test_logits) of every experiment in the snapshot whose logits load."""
     labels: dict[str, np.ndarray] = {}
@@ -79,7 +86,7 @@ def bundle_labels(snapshot) -> dict[str, np.ndarray]:
 
 def best_match(labels: str, candidates: Mapping[str, np.ndarray]) -> Match | None:
     """The experiment these labels came from, if one stands out clearly; else None."""
-    submitted = np.frombuffer(labels.encode("ascii"), dtype=np.uint8) - ord("0")
+    submitted = decode(labels)
     scores = sorted(
         ((float(np.mean(submitted == predicted)), exp_id) for exp_id, predicted in candidates.items()),
         reverse=True,

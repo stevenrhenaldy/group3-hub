@@ -1,7 +1,11 @@
 {% extends "base.html" %}
 {% block title %}My token{% endblock %}
 {% block content %}
-<h1 class="h3 mb-4">My token</h1>
+<h1 class="h3 mb-2">My token</h1>
+<p class="text-secondary small mb-4">
+  The easiest way to get a token: run <code>g3 auth</code> on the machine where you use the CLI and approve the
+  code on GitHub. It saves the token in <code>~/.config/g3/env</code> for you. Tokens made here work the same.
+</p>
 
 {% if new_token %}
 <div class="card border-success mb-4">
@@ -24,6 +28,7 @@
       <thead>
         <tr>
           <th>Prefix</th>
+          <th>Made by</th>
           <th>Created (Taipei)</th>
           <th>Last used (Taipei)</th>
           <th>Status</th>
@@ -34,6 +39,7 @@
         {% for token in tokens %}
         <tr{% if token.revoked_at %} class="text-secondary"{% endif %}>
           <td class="font-monospace">{{ token.prefix }}...</td>
+          <td class="small">{{ token.label or "this page" }}</td>
           <td>{{ token.created_at | taipei }}</td>
           <td>{{ token.last_used_at | taipei }}</td>
           <td>
@@ -53,7 +59,7 @@
           </td>
         </tr>
         {% else %}
-        <tr><td colspan="5" class="text-secondary">No tokens yet.</td></tr>
+        <tr><td colspan="6" class="text-secondary">No tokens yet.</td></tr>
         {% endfor %}
       </tbody>
     </table>

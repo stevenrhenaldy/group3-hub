@@ -29,8 +29,13 @@ GET  /experiments      table: id (link), owner, kind, CV, public best, params (M
                        tags, conclusion; query filters ?owner=&tag=&kind=; ranked by
                        ?sort=cv (default) or ?sort=public, best first.
 GET  /experiments/{id} record fields, CV per user / per K (cv.json), components (ensemble),
-                       weights files (weights.json), its submissions, and status.benchmark:
-                       a paired comparison with the best other experiment by CV. 404 if unknown.
+                       weights files (weights.json), its submissions, status.benchmark (a paired
+                       comparison with the best other experiment by CV) and submissions filed
+                       under another name with the same predictions (status.same_predictions).
+                       404 if unknown.
+GET  /final            status.final_status: the shortlist for the two final picks, what each
+                       still needs (weights in R2, inference script), who has to upload what,
+                       the test-prediction agreement between candidates, and the deadline.
 GET  /submissions      all submissions table (time Taipei, member, exp link, description,
                        status, public score); ?member= filter. Rows that
                        kaggle_sync.needs_experiment and that the viewer submitted (any row for
@@ -319,14 +324,35 @@ def experiment_page(
     exp = snapshot.experiments.get(exp_id)
     if exp is None:
         return _error_page(request, 404, "Experiment not found", f"There is no experiment {exp_id}.")
+    try:
+        same = status.same_predictions(conn, registry.test_logits(exp_id).argmax(axis=1))
+    except (OSError, ValueError):
+        same = []
     return _render(
         request,
         "experiment.html",
         exp=exp,
         public_best=status.public_best_scores(conn, snapshot).get(exp_id),
         submissions=db.list_submissions(conn, exp_id=exp_id),
+        same_elsewhere=[p for p in same if p.exp_id != exp_id],
         weight_files=(exp.weights or {}).get("files", []),
         bench=status.benchmark(snapshot, exp_id),
+    )
+
+
+@router.get("/final", dependencies=[Depends(web_member)])
+def final_page(
+    request: Request,
+    conn=Depends(get_conn),
+    registry: Registry = Depends(get_registry),
+) -> HTMLResponse:
+    snapshot = registry.snapshot
+    return _render(
+        request,
+        "final.html",
+        final=status.final_status(conn, snapshot),
+        max_params=snapshot.team.limits.max_params,
+        registry_repo=request.app.state.settings.registry_repo,
     )
 
 

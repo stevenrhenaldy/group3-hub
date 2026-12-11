@@ -49,7 +49,8 @@ published on loopback only. The image is `ghcr.io/stevenrhenaldy/group3-hub` (`l
 1. **Cloudflare R2**: create a bucket. Create an R2 API token with *Object Read & Write*
    limited to that bucket. Note the account ID, access key ID and secret.
 2. **GitHub OAuth App** (Settings → Developer settings → OAuth Apps): homepage
-   `https://<hub-host>`, callback `https://<hub-host>/auth/callback`. Note client ID and secret.
+   `https://<hub-host>`, callback `https://<hub-host>/auth/callback`, and tick **Enable Device
+   Flow** (needed by `g3 auth`). Note client ID and secret.
 3. **Registry PAT**: fine-grained personal access token, resource owner `stevenrhenaldy`,
    repository access *only* `deep-learning-final-group-3`, permission *Contents: Read-only*.
    Also store it as the `REGISTRY_READ_TOKEN` repository secret of this repo (used by CI).

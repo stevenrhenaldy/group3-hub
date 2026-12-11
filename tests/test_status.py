@@ -1,6 +1,7 @@
 from datetime import datetime, timedelta, timezone
 
 import pytest
+import yaml
 
 from hub import db, kaggle_sync, status
 from tests.conftest import HUB_KAGGLE_USER
@@ -70,3 +71,66 @@ def test_benchmark_compares_with_the_best_other_experiment(registry):
     assert bench.comparison.delta == pytest.approx(scores[other] - scores[leader], abs=1e-4)
     assert status.benchmark(snapshot, leader).is_leader
     assert status.benchmark(snapshot, other) is not None  # cached second call
+
+
+def _labels(registry, exp_id: str) -> str:
+    return "".join(map(str, registry.test_logits(exp_id).argmax(axis=1)))
+
+
+def _row(ref: int, exp_id: str | None, status_: str = "COMPLETE", score: float | None = 0.7) -> db.SubmissionRow:
+    return db.SubmissionRow(
+        kaggle_ref=ref, submitted_at=db.utcnow(), kaggle_user="k", member="bob", exp_id=exp_id,
+        description="", file_name="f.csv", status=status_, public_score=score,
+    )
+
+
+def test_same_predictions_finds_identical_files_and_skips_failed_ones(conn, registry):
+    labels = _labels(registry, "alice-001-base")
+    nearly = ("1" if labels[0] == "0" else "0") + labels[1:]  # one row differs
+    db.upsert_submissions(conn, [_row(1, None), _row(2, "bob-001-other"), _row(3, None, "ERROR"), _row(4, None)])
+    db.record_submission_file(conn, 1, labels, None)
+    db.record_submission_file(conn, 2, nearly, None)
+    db.record_submission_file(conn, 3, labels, None)
+    db.record_submission_file(conn, 4, _labels(registry, "bob-001-other"), None)
+    db.record_submission_file(conn, 5, labels, None)  # file without a submission row
+
+    found = status.same_predictions(conn, registry.test_logits("alice-001-base").argmax(axis=1))
+    assert [(p.kaggle_ref, p.exp_id) for p in found] == [(1, None), (2, "bob-001-other")]
+    assert found[0].agreement == 1.0 and found[1].agreement == pytest.approx(2618 / 2619)
+
+
+def test_missing_weights_follows_ensemble_components(registry):
+    snapshot = registry.snapshot
+    assert status.missing_weights(snapshot, "alice-001-base") == []
+    assert status.missing_weights(snapshot, "bob-001-other") == ["bob-001-other"]
+    assert status.missing_weights(snapshot, "alice-002-ens") == ["bob-001-other"]
+    assert status.missing_weights(snapshot, "nobody-001-gone") == ["nobody-001-gone"]
+
+
+def test_final_status_lists_candidates_and_what_they_need(conn, registry, fake_registry):
+    (fake_registry / "results" / "alice" / "alice-001-base" / "code" / "inference.py").write_text("print(1)\n")
+    snapshot = registry.snapshot
+    final = status.final_status(conn, snapshot)
+
+    ids = [c.id for c in final.candidates]
+    scores = [c.cv_macro_f1 for c in final.candidates]
+    assert sorted(ids) == sorted(snapshot.experiments) and scores == sorted(scores, reverse=True)
+    by_id = {c.id: c for c in final.candidates}
+    assert by_id["alice-001-base"].ready and by_id["alice-001-base"].public_best == 0.61
+    assert not by_id["alice-002-ens"].ready and by_id["alice-002-ens"].missing_weights == ["bob-001-other"]
+    assert final.candidates[0].vs_leader is None
+    assert all(c.vs_leader is not None for c in final.candidates[1:])
+    assert final.missing_by_owner == {"bob": ["bob-001-other"]}
+    assert final.agreement_ids == ids
+    assert [final.agreement[i][i] for i in range(3)] == [1.0, 1.0, 1.0]
+    assert final.agreement[0][1] == final.agreement[1][0] < 1.0
+    assert final.deadline == snapshot.team.final_deadline
+
+
+def test_final_status_flags_models_over_the_parameter_limit(conn, registry, fake_registry):
+    record_path = fake_registry / "results" / "bob" / "bob-001-other" / "record.yaml"
+    record = yaml.safe_load(record_path.read_text())
+    record["params"] = registry.snapshot.team.limits.max_params + 1
+    record_path.write_text(yaml.safe_dump(record))
+    by_id = {c.id: c for c in status.final_status(conn, registry.load()).candidates}
+    assert by_id["bob-001-other"].over_limit and not by_id["alice-001-base"].over_limit

@@ -394,3 +394,44 @@ def test_experiment_page_compares_with_the_best_cv(client, registry):
 
     page = client.get(f"/experiments/{leader}").text
     assert "vs runner-up" in page
+
+
+# ------------------------------------------------------------------ final page, duplicates, labels
+
+
+def test_final_page_lists_candidates_missing_weights_and_agreement(client):
+    _login(client)
+    page = client.get("/final").text
+    assert "Final package" in page and "final/SELECTION.md" in page
+    assert "Weights not in R2 yet" in page and "<strong>bob</strong>" in page
+    assert "Test-prediction agreement" in page
+    assert 'data-countdown="2026-12-30T23:55:00+08:00"' in page
+    assert all(exp_id in page for exp_id in ("alice-001-base", "bob-001-other", "alice-002-ens"))
+
+
+def test_final_page_needs_login(client):
+    response = client.get("/final", follow_redirects=False)
+    assert response.status_code == 303 and response.headers["location"].startswith("/login")
+
+
+def test_experiment_page_shows_same_predictions_filed_under_another_name(client, conn, registry):
+    labels = "".join(map(str, registry.test_logits("alice-001-base").argmax(axis=1)))
+    db.upsert_submissions(conn, [
+        _submission(1, "bob", "bob-001-other", "filed as bob's"),
+        _submission(2, "alice", "alice-001-base", "[alice][alice-001-base] its own"),
+    ])
+    db.record_submission_file(conn, 1, labels, None)
+    db.record_submission_file(conn, 2, labels, None)
+    _login(client)
+    page = client.get("/experiments/alice-001-base").text
+    assert "Already on Kaggle under another name" in page
+    section = page.split("Already on Kaggle under another name")[1]
+    assert "bob-001-other" in section and "100.0%" in section
+    assert "Already on Kaggle under another name" not in client.get("/experiments/bob-001-other").text
+
+
+def test_me_page_shows_where_each_token_came_from(client, conn):
+    auth.issue_token(conn, "alice", "g3 auth on gpu-box")
+    _login(client)
+    page = client.get("/me").text
+    assert "g3 auth on gpu-box" in page and "g3 auth" in page

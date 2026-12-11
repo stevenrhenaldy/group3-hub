@@ -238,3 +238,17 @@ def test_init_db_adds_link_columns_to_an_old_database(tmp_path):
     db.record_submission_file(old, 1, "0123", None)
     db.record_submission_file(old, 2, None, "not a submission")
     assert db.submission_files(old) == {1: "0123", 2: None}
+
+
+def test_tokens_keep_an_optional_label_and_old_databases_gain_the_column(tmp_path):
+    old = db.connect(tmp_path / "old.sqlite3")
+    old.executescript("""
+        CREATE TABLE api_tokens (id INTEGER PRIMARY KEY AUTOINCREMENT, member TEXT NOT NULL,
+            token_hash TEXT NOT NULL UNIQUE, prefix TEXT NOT NULL, created_at TEXT NOT NULL,
+            last_used_at TEXT, revoked_at TEXT);
+        INSERT INTO api_tokens (member, token_hash, prefix, created_at)
+            VALUES ('alice', 'h1', 'g3_aaaaaaa', '2026-12-10T00:00:00+00:00');
+    """)
+    db.init_db(old)
+    db.insert_token(old, "alice", "h2", "g3_bbbbbbb", "g3 auth on laptop")
+    assert [t.label for t in db.list_tokens(old, "alice")] == ["g3 auth on laptop", None]

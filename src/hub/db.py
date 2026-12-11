@@ -7,7 +7,7 @@ Public interface (implement exactly; all functions take an open connection):
     init_db(conn) -> None                      executes SCHEMA and adds columns that older
                                                databases lack (idempotent)
 
-    insert_token(conn, member, token_hash, prefix) -> int          returns the new row id
+    insert_token(conn, member, token_hash, prefix, label=None) -> int   returns the new row id
     member_for_token_hash(conn, token_hash) -> str | None           only non-revoked tokens;
                                                                     also sets last_used_at=now
     list_tokens(conn, member) -> list[TokenInfo]                     newest first, revoked included
@@ -54,7 +54,8 @@ CREATE TABLE IF NOT EXISTS api_tokens (
     prefix       TEXT NOT NULL,
     created_at   TEXT NOT NULL,
     last_used_at TEXT,
-    revoked_at   TEXT
+    revoked_at   TEXT,
+    label        TEXT    -- where it was made, e.g. "g3 auth on gpu-box" (NULL: web page)
 );
 CREATE INDEX IF NOT EXISTS api_tokens_member ON api_tokens(member);
 
@@ -115,6 +116,7 @@ class TokenInfo:
     created_at: datetime
     last_used_at: datetime | None
     revoked_at: datetime | None
+    label: str | None = None
 
 
 @dataclass(frozen=True)
@@ -162,6 +164,7 @@ def _token_info(row: sqlite3.Row) -> TokenInfo:
         created_at=from_iso(row["created_at"]),
         last_used_at=from_iso(row["last_used_at"]),
         revoked_at=from_iso(row["revoked_at"]),
+        label=row["label"],
     )
 
 
@@ -206,6 +209,7 @@ def connect(path: Path) -> sqlite3.Connection:
 _ADDED_COLUMNS = [
     ("submissions", "linked_by", "TEXT"),
     ("submissions", "agreement", "REAL"),
+    ("api_tokens", "label", "TEXT"),
 ]
 
 
@@ -218,10 +222,12 @@ def init_db(conn: sqlite3.Connection) -> None:
     conn.commit()
 
 
-def insert_token(conn: sqlite3.Connection, member: str, token_hash: str, prefix: str) -> int:
+def insert_token(
+    conn: sqlite3.Connection, member: str, token_hash: str, prefix: str, label: str | None = None
+) -> int:
     cursor = conn.execute(
-        "INSERT INTO api_tokens (member, token_hash, prefix, created_at) VALUES (?, ?, ?, ?)",
-        (member, token_hash, prefix, to_iso(utcnow())),
+        "INSERT INTO api_tokens (member, token_hash, prefix, created_at, label) VALUES (?, ?, ?, ?, ?)",
+        (member, token_hash, prefix, to_iso(utcnow()), label),
     )
     conn.commit()
     return cursor.lastrowid

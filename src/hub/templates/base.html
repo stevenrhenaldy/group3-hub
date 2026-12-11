@@ -18,7 +18,7 @@
     </button>
     <div class="collapse navbar-collapse" id="main-nav">
       <ul class="navbar-nav me-auto">
-        {% for href, label in [("/", "Dashboard"), ("/experiments", "Experiments"), ("/submissions", "Submissions"), ("/me", "My token")] %}
+        {% for href, label in [("/", "Dashboard"), ("/experiments", "Experiments"), ("/submissions", "Submissions"), ("/final", "Final"), ("/me", "My token")] %}
         <li class="nav-item">
           <a class="nav-link{% if request.url.path == href %} active{% endif %}" href="{{ href }}">{{ label }}</a>
         </li>
@@ -56,10 +56,12 @@
   // Countdowns: <span data-countdown="<ISO time>" data-label="opens"></span>
   function formatRemaining(ms) {
     const total = Math.floor(ms / 1000);
-    const h = Math.floor(total / 3600);
+    const d = Math.floor(total / 86400);
+    const h = Math.floor((total % 86400) / 3600);
     const m = Math.floor((total % 3600) / 60);
     const s = total % 60;
-    return h + "h " + String(m).padStart(2, "0") + "m " + String(s).padStart(2, "0") + "s";
+    const clock = String(m).padStart(2, "0") + "m " + String(s).padStart(2, "0") + "s";
+    return d > 0 ? d + "d " + String(h).padStart(2, "0") + "h " + clock : h + "h " + clock;
   }
   function tickCountdowns() {
     const now = Date.now();

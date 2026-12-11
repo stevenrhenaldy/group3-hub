@@ -16,7 +16,7 @@ import numpy as np
 from g3.config import TeamConfig
 from g3.quota import decide, kaggle_day_start
 
-from hub import db
+from hub import db, matching
 from hub.kaggle_sync import todays_counts
 from hub.registry import Snapshot
 
@@ -81,6 +81,37 @@ def quota_status(
     )
 
 
+@dataclass(frozen=True)
+class PriorSubmission:
+    """A submission already on Kaggle whose file has (nearly) the same predictions."""
+    kaggle_ref: int
+    submitted_at: datetime
+    member: str | None
+    exp_id: str | None
+    public_score: float | None
+    status: str
+    agreement: float  # share of test rows with the same label
+
+
+def same_predictions(conn: sqlite3.Connection, labels: np.ndarray) -> list[PriorSubmission]:
+    """Submissions whose downloaded file agrees with `labels` on at least matching.MIN_AGREEMENT
+    of the test rows: uploading these labels again would only repeat a known score.
+    Failed (ERROR) submissions are left out. Closest first, then newest."""
+    found = []
+    for kaggle_ref, text in db.submission_files(conn).items():
+        if not text or len(text) != len(labels):
+            continue
+        agreement = float(np.mean(matching.decode(text) == labels))
+        row = db.get_submission(conn, kaggle_ref) if agreement >= matching.MIN_AGREEMENT else None
+        if row is None or row.status == "ERROR":
+            continue
+        found.append(PriorSubmission(
+            kaggle_ref=row.kaggle_ref, submitted_at=row.submitted_at, member=row.member,
+            exp_id=row.exp_id, public_score=row.public_score, status=row.status, agreement=agreement,
+        ))
+    return sorted(found, key=lambda p: (-p.agreement, -p.submitted_at.timestamp()))
+
+
 def public_best_scores(conn: sqlite3.Connection, snapshot: Snapshot) -> dict[str, float]:
     """Best public score per experiment: synced submissions plus the pre-registry ledger."""
     best = dict(db.best_public_scores(conn))
@@ -88,15 +119,6 @@ def public_best_scores(conn: sqlite3.Connection, snapshot: Snapshot) -> dict[str
         if entry.public_score is not None:
             best[entry.exp_id] = max(entry.public_score, best.get(entry.exp_id, float("-inf")))
     return best
-
-
-def _has_weights(snapshot: Snapshot, exp_id: str) -> bool:
-    exp = snapshot.experiments.get(exp_id)
-    if exp is None:
-        return False
-    if exp.record.kind == "model":
-        return bool(exp.weights and exp.weights.get("files"))
-    return all(_has_weights(snapshot, c.id) for c in exp.record.components)
 
 
 def experiment_summaries(conn: sqlite3.Connection, snapshot: Snapshot) -> list[ExperimentSummary]:
@@ -114,7 +136,7 @@ def experiment_summaries(conn: sqlite3.Connection, snapshot: Snapshot) -> list[E
             verdict=exp.record.verdict,
             tags=list(exp.record.tags),
             conclusion=" ".join(exp.record.conclusion.split()),
-            has_weights=_has_weights(snapshot, exp_id),
+            has_weights=not missing_weights(snapshot, exp_id),
         )
         for exp_id, exp in snapshot.experiments.items()
     ]
@@ -174,3 +196,106 @@ def _compare_bundles(path_a: Path, sha_a: str | None, path_b: Path, sha_b: str |
     oof_a = np.load(path_a / "oof_logits.npy", allow_pickle=False)
     oof_b = np.load(path_b / "oof_logits.npy", allow_pickle=False)
     return compare(oof_a, oof_b, g3.data.load_folds())
+
+
+# --------------------------------------------------------------------------- final package
+
+FINAL_SHORTLIST = 10  # best experiments by CV shown on the final page
+AGREEMENT_SIZE = 8  # of those, how many go into the agreement matrix
+
+
+@dataclass(frozen=True)
+class Candidate:
+    """One experiment that could be a final pick, and what it still needs."""
+    id: str
+    owner: str
+    kind: str
+    cv_macro_f1: float
+    public_best: float | None
+    params: int
+    over_limit: bool  # more parameters than team.limits.max_params
+    missing_weights: list[str]  # model ids (itself or its components) without weights.json
+    has_inference: bool  # code/ holds an inference*.py script
+    vs_leader: Any  # g3.compare.Comparison with the first candidate; None for the first
+
+    @property
+    def ready(self) -> bool:
+        return not self.missing_weights and self.has_inference and not self.over_limit
+
+
+@dataclass(frozen=True)
+class FinalStatus:
+    candidates: list[Candidate]
+    missing_by_owner: dict[str, list[str]]  # who still has to `g3 upload` which model
+    agreement_ids: list[str]
+    agreement: list[list[float]]  # share of test rows where two candidates predict the same class
+    deadline: datetime | None
+
+
+def missing_weights(snapshot: Snapshot, exp_id: str) -> list[str]:
+    """Model ids whose weights an experiment needs but that have no weights.json."""
+    exp = snapshot.experiments.get(exp_id)
+    if exp is None:
+        return [exp_id]
+    if exp.record.kind == "model":
+        return [] if exp.weights and exp.weights.get("files") else [exp_id]
+    missing: list[str] = []
+    for component in exp.record.components:
+        missing += [m for m in missing_weights(snapshot, component.id) if m not in missing]
+    return missing
+
+
+def _has_inference(path: Path) -> bool:
+    return any((path / "code").rglob("inference*.py"))
+
+
+def final_status(conn: sqlite3.Connection, snapshot: Snapshot) -> FinalStatus:
+    """The shortlist for the final two picks (best CV first) and what each one still needs."""
+    public = public_best_scores(conn, snapshot)
+    scored = sorted(
+        ((exp.cv["macro_f1"], exp_id) for exp_id, exp in snapshot.experiments.items()
+         if (exp.cv or {}).get("macro_f1") is not None),
+        key=lambda item: (-item[0], item[1]),
+    )[:FINAL_SHORTLIST]
+    candidates = []
+    leader = snapshot.experiments[scored[0][1]] if scored else None
+    for f1, exp_id in scored:
+        exp = snapshot.experiments[exp_id]
+        vs_leader = None
+        if exp is not leader:
+            try:
+                vs_leader = _compare_bundles(exp.path, exp.cv.get("oof_sha256"), leader.path, leader.cv.get("oof_sha256"))
+            except (OSError, ValueError) as exc:
+                log.warning("cannot compare %s with %s: %s", exp_id, leader.record.id, exc)
+        candidates.append(Candidate(
+            id=exp_id, owner=exp.record.owner, kind=exp.record.kind, cv_macro_f1=f1,
+            public_best=public.get(exp_id), params=exp.record.params,
+            over_limit=exp.record.params > snapshot.team.limits.max_params,
+            missing_weights=missing_weights(snapshot, exp_id),
+            has_inference=_has_inference(exp.path), vs_leader=vs_leader,
+        ))
+
+    missing_by_owner: dict[str, list[str]] = {}
+    for candidate in candidates:
+        for model_id in candidate.missing_weights:
+            owner = model_id.split("-", 1)[0]
+            if model_id not in missing_by_owner.setdefault(owner, []):
+                missing_by_owner[owner].append(model_id)
+
+    ids, labels = [], []
+    for candidate in candidates[:AGREEMENT_SIZE]:
+        try:
+            logits = np.load(snapshot.experiments[candidate.id].path / "test_logits.npy", allow_pickle=False)
+        except (OSError, ValueError) as exc:
+            log.warning("cannot read test logits of %s: %s", candidate.id, exc)
+            continue
+        ids.append(candidate.id)
+        labels.append(logits.argmax(axis=1))
+    agreement = [[float(np.mean(a == b)) for b in labels] for a in labels]
+    return FinalStatus(
+        candidates=candidates,
+        missing_by_owner=dict(sorted(missing_by_owner.items())),
+        agreement_ids=ids,
+        agreement=agreement,
+        deadline=snapshot.team.final_deadline,
+    )

@@ -1,0 +1,138 @@
+{% extends "base.html" %}
+{% block title %}Final package{% endblock %}
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
+  <div>
+    <h1 class="h3 mb-1">Final package</h1>
+    <p class="text-secondary small mb-0">
+      The {{ final.candidates | length }} best experiments by CV and what each still needs to become one of the
+      two final picks. Rule: <a href="https://github.com/{{ registry_repo }}/blob/main/final/SELECTION.md">final/SELECTION.md</a>.
+    </p>
+  </div>
+  {% if final.deadline %}
+  <div class="text-end small">
+    <div class="text-secondary">Deadline {{ final.deadline | taipei }} (Taipei)</div>
+    <div class="fs-5 font-monospace" data-countdown="{{ final.deadline.isoformat() }}"></div>
+  </div>
+  {% endif %}
+</div>
+
+{% if final.missing_by_owner %}
+<div class="alert alert-warning">
+  <div class="fw-semibold mb-1">Weights not in R2 yet</div>
+  <p class="small mb-2">
+    These models cannot go into the final package until their owner uploads the weights that produce
+    <code>test_logits</code> (<code>g3 upload &lt;id&gt; &lt;files&gt;</code>, then a PR with the new
+    <code>weights.json</code>). Until then they exist only on one laptop.
+  </p>
+  <ul class="small mb-0">
+    {% for owner, ids in final.missing_by_owner.items() %}
+    <li><strong>{{ owner }}</strong>:
+      {% for id in ids %}<a href="/experiments/{{ id }}" class="font-monospace">{{ id }}</a>{% if not loop.last %}, {% endif %}{% endfor %}
+    </li>
+    {% endfor %}
+  </ul>
+</div>
+{% endif %}
+
+<div class="card mb-4">
+  <div class="card-header">Candidates</div>
+  <div class="table-responsive">
+    <table class="table table-sm align-middle mb-0">
+      <thead>
+        <tr>
+          <th>#</th>
+          <th>Experiment</th>
+          <th class="text-end">CV</th>
+          <th>vs #1 (g3 compare)</th>
+          <th class="text-end">Public</th>
+          <th class="text-end">Params (M)</th>
+          <th>Weights</th>
+          <th>Inference</th>
+          <th>Ready</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% set colours = {"better": "success", "tie": "secondary", "worse": "danger"} %}
+        {% for c in final.candidates %}
+        <tr>
+          <td class="text-secondary">{{ loop.index }}</td>
+          <td>
+            <a href="/experiments/{{ c.id }}" class="font-monospace">{{ c.id }}</a>
+            <span class="text-secondary small">{{ c.kind }}</span>
+          </td>
+          <td class="text-end font-monospace">{{ c.cv_macro_f1 | score }}</td>
+          <td class="small">
+            {% if c.vs_leader %}
+            <span class="badge bg-{{ colours[c.vs_leader.verdict] }}">{{ c.vs_leader.verdict }}</span>
+            <span class="font-monospace text-secondary">{{ "%+.3f" | format(c.vs_leader.ci[0]) }} .. {{ "%+.3f" | format(c.vs_leader.ci[1]) }}</span>
+            {% elif loop.first %}
+            <span class="text-secondary">best CV</span>
+            {% else %}-{% endif %}
+          </td>
+          <td class="text-end font-monospace">{{ c.public_best | score }}</td>
+          <td class="text-end font-monospace{% if c.over_limit %} text-danger{% endif %}">{{ c.params | millions }}</td>
+          <td class="small">
+            {% if c.missing_weights %}
+            <span class="text-warning">missing{% if c.kind == "ensemble" %}: {{ c.missing_weights | join(", ") }}{% endif %}</span>
+            {% else %}<span class="text-success">in R2</span>{% endif %}
+          </td>
+          <td class="small">
+            {% if c.has_inference %}<span class="text-success">inference.py</span>{% else %}<span class="text-warning">missing</span>{% endif %}
+          </td>
+          <td>
+            {% if c.ready %}<span class="badge text-bg-success">ready</span>{% else %}<span class="badge text-bg-secondary">not yet</span>{% endif %}
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="9" class="text-secondary">No scored experiments yet.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <div class="card-footer small text-secondary">
+    "tie" means the 95% interval of the CV gap includes 0. Parameters over {{ max_params | millions }} M are red.
+    Ready = weights in R2, an inference script in <code>code/</code>, and within the parameter limit.
+  </div>
+</div>
+
+{% if final.agreement_ids | length > 1 %}
+<div class="card">
+  <div class="card-header">Test-prediction agreement</div>
+  <div class="card-body">
+    <p class="small text-secondary">
+      Share of the 2,619 test windows on which two candidates predict the same class. Pick 2 should be a strong
+      model that disagrees with pick 1: two near-copies (98%+) give the private leaderboard no second chance.
+    </p>
+    <div class="table-responsive">
+      <table class="table table-sm table-bordered text-center small mb-0">
+        <thead>
+          <tr>
+            <th></th>
+            {% for id in final.agreement_ids %}<th class="font-monospace" title="{{ id }}">{{ loop.index }}</th>{% endfor %}
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in final.agreement %}
+          {% set i = loop.index0 %}
+          <tr>
+            <th class="text-start font-monospace text-nowrap">{{ loop.index }}. {{ final.agreement_ids[i] }}</th>
+            {% for value in row %}
+            {% if loop.index0 == i %}
+            <td class="text-secondary">-</td>
+            {% else %}
+            <td class="font-monospace {{ 'text-warning' if value >= 0.98 else ('text-success' if value < 0.92 else '') }}">{{ "%.1f" | format(100 * value) }}</td>
+            {% endif %}
+            {% endfor %}
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <p class="small text-secondary mt-2 mb-0">
+      Yellow: 98% or more (near-copies). Green: under 92% (clearly different).
+    </p>
+  </div>
+</div>
+{% endif %}
+{% endblock %}

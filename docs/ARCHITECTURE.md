@@ -52,7 +52,8 @@ signature without updating this file and every caller.**
 
 ## Data model (SQLite, `db.SCHEMA`)
 
-- `api_tokens(id, member, token_hash UNIQUE, prefix, created_at, last_used_at, revoked_at)`
+- `api_tokens(id, member, token_hash UNIQUE, prefix, created_at, last_used_at, revoked_at, label)`
+  (`label`: where the token was made, e.g. `g3 auth on gpu-box`; NULL for the web page)
 - `submissions(kaggle_ref PK, submitted_at, kaggle_user, member, exp_id, description,
   file_name, status, public_score, linked_by, agreement)`: mirror of the team's Kaggle
   submissions, attributed. `linked_by` says which rule found `exp_id`.
@@ -88,10 +89,12 @@ If the member is unknown, rules 3-4 use the experiment's owner.
 Today's quota counts = submissions since 00:00 UTC with `status != "ERROR"`, grouped by
 member (`None` = unattributed), fed to `g3.quota.decide`.
 
-## API (all JSON, `Authorization: Bearer <token>`)
+## API (all JSON, `Authorization: Bearer <token>` except the two login routes)
 
 | Method & path | Purpose |
 |---|---|
+| `POST /api/v1/auth/device` | (no token) start a GitHub device login for `g3 auth` → `{device_code, user_code, verification_uri, expires_in, interval}` |
+| `POST /api/v1/auth/device/token` | (no token) `{device_code, label}` → `{status: pending / slow_down}`, then `{status: ok, member, token}`; 403 if the GitHub account is not in `team.yaml` |
 | `GET /api/v1/me` | `{member, is_admin}` |
 | `GET /api/v1/quota` | today's quota from the DB (synced) for the caller |
 | `GET /api/v1/experiments` | list of merged experiments with CV, best public score |
@@ -99,7 +102,7 @@ member (`None` = unattributed), fed to `g3.quota.decide`.
 | `POST /api/v1/weights/presign` | `{exp_id, filename, sha256, bytes}` → upload URL + headers, or `exists` |
 | `POST /api/v1/weights/complete` | `{key}` → verifies the object, records it, returns weights.json entry |
 | `GET /api/v1/experiments/{id}/weights` | presigned download URLs for a model / ensemble's models |
-| `POST /api/v1/submissions` | `{exp_id, message, test_sha256, dry_run: true, force}` → quota check and the description to submit with (the hub never submits: `dry_run: false` → 410) |
+| `POST /api/v1/submissions` | `{exp_id, message, test_sha256, dry_run: true, force}` → quota check, the description to submit with, and `already_submitted` (submissions with the same predictions); the hub never submits: `dry_run: false` → 410 |
 
 Errors: `{"detail": "<human readable>"}` with 400/401/403/404/409/410/422/503.
 
@@ -124,6 +127,9 @@ Errors: `{"detail": "<human readable>"}` with 400/401/403/404/409/410/422/503.
    the open time (decision `forced: true`), never the team limit.
 5. Return the decision and the description `[<member>][<exp-id>] <message>`
    (`[<member>][<exp-id>] (forced) <message>` when forced).
+6. `already_submitted`: every downloaded submission file (not ERROR) whose labels agree with
+   the bundle's `argmax(test_logits)` on ≥ 99.5% of rows (`status.same_predictions`). `g3
+   submit` refuses to upload those predictions again unless the member passes `--resubmit`.
 
 `g3 submit` then asks the human to confirm, checks again (steps 1-5), writes
 `<team_id>_submission.csv` (`filename,label`, `g3.data.test_filenames()` order,
@@ -133,9 +139,28 @@ submit are not atomic: two members submitting in the same second could both pass
 
 ## Web pages (GitHub login required; member = `team.member_by_github(login)`)
 
-`/` dashboard · `/experiments` · `/experiments/{id}` · `/submissions` (+ `POST
-/submissions/{ref}/experiment`, rule 4) · `/me` (tokens) · `/login` · `/auth/callback` ·
-`/logout`. Non-members get a 403 page.
+`/` dashboard · `/experiments` · `/experiments/{id}` (incl. submissions with the same
+predictions filed under another name) · `/submissions` (+ `POST
+/submissions/{ref}/experiment`, rule 4) · `/final` (shortlist for the two final picks: CV,
+`g3 compare` vs #1, weights in R2, inference script, parameter limit, who must upload what,
+test-prediction agreement, countdown to `team.yaml` `final_deadline`) · `/me` (tokens) ·
+`/login` · `/auth/callback` · `/logout`. Non-members get a 403 page.
+
+## CLI login (`g3 auth`, GitHub device flow)
+
+1. `g3 auth` → `POST /api/v1/auth/device`; the hub asks GitHub for a device code (client ID
+   only, scope `read:user`) and returns it. The CLI shows `user_code` and
+   https://github.com/login/device.
+2. The member enters the code on any device and approves the hub's OAuth app.
+3. The CLI polls `POST /api/v1/auth/device/token` every `interval` seconds (+5 on `slow_down`).
+   The hub polls GitHub; once approved it gets a GitHub access token, reads the login from
+   `/user`, maps it with `team.member_by_github` and issues a hub token labelled
+   `g3 auth on <host>`. The GitHub token is used once and never stored or returned.
+4. The CLI writes `G3_TOKEN` to `~/.config/g3/env` (folder 700, file 600) and never prints it.
+
+The OAuth app must have **Enable Device Flow** ticked. Anyone can start a device login, but
+only an approval on GitHub by a team member's account yields a token: members should enter
+only codes their own `g3` printed.
 
 ## Security
 - Secrets only in `.env` on the VPS (never committed). The hub repo is **public**.

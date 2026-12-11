@@ -1,11 +1,19 @@
 """JSON API for the g3 CLI and other automation: /api/v1/*.
 
-Every route depends on `deps.api_member` (Bearer token) and returns JSON. Use pydantic
-models for request/response bodies (they document /api/docs). Blocking work (Kaggle,
-R2, git, numpy) runs in the threadpool, i.e. define those routes with plain `def`.
+Every route except the two login routes depends on `deps.api_member` (Bearer token) and
+returns JSON. Use pydantic models for request/response bodies (they document /api/docs).
+Blocking work (Kaggle, R2, git, numpy) runs in the threadpool, i.e. define those routes with
+plain `def`; the async login routes wait on GitHub and hand their database write to the pool.
 
 Routes (behaviour per docs/ARCHITECTURE.md):
 
+POST /api/v1/auth/device              (no token) start a GitHub device login for `g3 auth`
+       -> DeviceStartOut {device_code, user_code, verification_uri, expires_in, interval}
+       503 when GitHub login is not configured; 502 when GitHub refuses (str(OAuthError))
+POST /api/v1/auth/device/token        (no token) body {device_code, label}: poll it
+       -> {"status": "pending" | "slow_down"} until the member approves on GitHub, then
+          {"status": "ok", "member", "token"}: a new hub token labelled "g3 auth on <label>"
+       400 expired / denied / failed (str(OAuthError)); 403 GitHub account not in team.yaml
 GET  /api/v1/me                       -> {"member": str, "is_admin": bool}
 GET  /api/v1/quota                    -> QuotaOut: the fields of status.quota_status(conn, team,
                                           member, now) (dataclass -> pydantic model)
@@ -42,7 +50,9 @@ POST /api/v1/submissions              body SubmitIn {exp_id, message (1..200 cha
        request.app.state.submit_lock (threading.Lock) around step 4. Kaggle failures -> 503
        with the error text.
        -> SubmitOut {submitted: false, description: str (what to submit with),
-                     decision: QuotaOut, predicted_counts: list[int] (bincount, length 5)}
+                     decision: QuotaOut, predicted_counts: list[int] (bincount, length 5),
+                     already_submitted: list[PriorOut] (status.same_predictions: files on
+                     Kaggle with the same predictions; g3 refuses to submit those again)}
 """
 
 from __future__ import annotations
@@ -52,16 +62,25 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import asdict
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
 import numpy as np
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from g3.bundle import EXP_ID_RE
 from g3.data import N_CLASSES
 from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
 
-from hub import db, kaggle_sync, status, storage
-from hub.deps import api_member, get_conn, get_kaggle, get_registry, get_storage
+from hub import auth, db, kaggle_sync, status, storage
+from hub.config import Settings
+from hub.deps import (
+    api_member,
+    get_conn,
+    get_kaggle,
+    get_registry,
+    get_settings,
+    get_storage,
+)
 from hub.kaggle_sync import KaggleClient
 from hub.registry import Registry
 from hub.storage import Storage
@@ -74,9 +93,29 @@ Conn = Annotated[sqlite3.Connection, Depends(get_conn)]
 RegistryDep = Annotated[Registry, Depends(get_registry)]
 StorageDep = Annotated[Storage, Depends(get_storage)]
 KaggleDep = Annotated[KaggleClient, Depends(get_kaggle)]
+SettingsDep = Annotated[Settings, Depends(get_settings)]
 
 
 # --------------------------------------------------------------------------- models
+
+
+class DeviceStartOut(BaseModel):
+    device_code: str
+    user_code: str
+    verification_uri: str
+    expires_in: int
+    interval: int
+
+
+class DeviceTokenIn(BaseModel):
+    device_code: str = Field(min_length=1, max_length=200)
+    label: str = Field("", max_length=80)  # e.g. the machine's host name
+
+
+class DeviceTokenOut(BaseModel):
+    status: Literal["pending", "slow_down", "ok"]
+    member: str | None = None
+    token: str | None = None  # the new hub token, only with status "ok"
 
 
 class MeOut(BaseModel):
@@ -171,11 +210,22 @@ class SubmitIn(BaseModel):
     force: bool = False  # take a slot beyond the daily share before the open time
 
 
+class PriorOut(BaseModel):
+    kaggle_ref: int
+    submitted_at: datetime
+    member: str | None
+    exp_id: str | None
+    public_score: float | None
+    status: str
+    agreement: float
+
+
 class SubmitOut(BaseModel):
     submitted: bool  # always false: the member's g3 submits with their own Kaggle account
     description: str  # the Kaggle description to submit with
     decision: QuotaOut
     predicted_counts: list[int]  # how many test images are predicted as each class
+    already_submitted: list[PriorOut]  # files on Kaggle with the same predictions
 
 
 # --------------------------------------------------------------------------- helpers
@@ -232,6 +282,45 @@ def _model_ids(registry: Registry, exp_id: str) -> list[str]:
 def _sync_mirror(conn: sqlite3.Connection, kaggle: KaggleClient, registry: Registry) -> None:
     with _kaggle_errors():
         kaggle_sync.sync_submissions(conn, kaggle, registry.snapshot)
+
+
+# --------------------------------------------------------------------------- login (g3 auth)
+
+
+@router.post("/auth/device")
+async def device_start(settings: SettingsDep) -> DeviceStartOut:
+    """Start a GitHub device login; the CLI shows user_code and polls /auth/device/token."""
+    if not settings.github_client_id:
+        raise HTTPException(503, detail="GitHub login is not configured on this hub.")
+    try:
+        start = await auth.github_device_start(settings)
+    except auth.OAuthError as exc:
+        raise HTTPException(502, detail=str(exc)) from exc
+    return DeviceStartOut(**asdict(start))
+
+
+def _token_label(label: str) -> str:
+    """"g3 auth on <label>", keeping printable characters only."""
+    clean = "".join(ch for ch in label if ch.isprintable()).strip()
+    return f"g3 auth on {clean}" if clean else "g3 auth"
+
+
+@router.post("/auth/device/token")
+async def device_token(body: DeviceTokenIn, settings: SettingsDep, registry: RegistryDep, conn: Conn) -> DeviceTokenOut:
+    """Poll a device login. Once approved on GitHub by a team member, issue them a hub token."""
+    try:
+        poll = await auth.github_device_poll(settings, body.device_code)
+    except auth.OAuthError as exc:
+        raise HTTPException(400, detail=str(exc)) from exc
+    if poll.state != "ok":
+        return DeviceTokenOut(status=poll.state)
+    member = registry.snapshot.team.member_by_github(poll.login)
+    if member is None:
+        raise HTTPException(
+            403, detail=f"The GitHub account {poll.login} is not listed in team.yaml. Ask an admin to add you."
+        )
+    token = await run_in_threadpool(auth.issue_token, conn, member.name, _token_label(body.label))
+    return DeviceTokenOut(status="ok", member=member.name, token=token)
 
 
 # --------------------------------------------------------------------------- read routes
@@ -348,10 +437,12 @@ def check_submission(
     with request.app.state.submit_lock:  # one Kaggle sync + quota decision at a time
         _sync_mirror(conn, kaggle, registry)
         decision = status.quota_status(conn, snapshot.team, member, db.utcnow(), force=body.force)
+    prior = status.same_predictions(conn, logits.argmax(axis=1))
     forced = " (forced)" if decision.forced else ""
     return SubmitOut(
         submitted=False,
         description=f"[{member}][{body.exp_id}]{forced} {body.message}",
         decision=QuotaOut(**asdict(decision)),
         predicted_counts=predicted_counts,
+        already_submitted=[PriorOut(**asdict(p)) for p in prior],
     )

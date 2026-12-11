@@ -204,6 +204,23 @@ def test_check_returns_decision_and_description(client, alice_token, registry):
     assert sum(out["predicted_counts"]) == 2619
 
 
+def test_check_lists_submissions_with_the_same_predictions(client, conn, alice_token, registry):
+    labels = "".join(map(str, registry.test_logits(ALICE_MODEL).argmax(axis=1)))
+    db.upsert_submissions(conn, [db.SubmissionRow(
+        kaggle_ref=42, submitted_at=datetime(2026, 12, 11, 5, tzinfo=timezone.utc), kaggle_user="bobk",
+        member="bob", exp_id=None, description="", file_name="mine.csv", status="COMPLETE", public_score=0.7)])
+    db.record_submission_file(conn, 42, labels, None)
+
+    out = client.post("/api/v1/submissions", json=_submit_body(registry, dry_run=True),
+                      headers=bearer(alice_token)).json()
+    [prior] = out["already_submitted"]
+    assert (prior["kaggle_ref"], prior["member"], prior["exp_id"], prior["agreement"]) == (42, "bob", None, 1.0)
+
+    other = client.post("/api/v1/submissions", headers=bearer(alice_token), json=_submit_body(
+        registry, exp_id=BOB_MODEL, test_sha256=_test_sha(registry, BOB_MODEL), dry_run=True)).json()
+    assert other["already_submitted"] == []
+
+
 def test_hub_never_submits_and_tells_old_clients_to_update(client, alice_token, registry, fake_kaggle):
     response = client.post("/api/v1/submissions", json=_submit_body(registry), headers=bearer(alice_token))
     assert response.status_code == 410

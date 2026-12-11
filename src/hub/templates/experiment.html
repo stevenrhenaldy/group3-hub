@@ -58,6 +58,33 @@
       <div class="card-header">Submissions of this experiment</div>
       <div class="card-body">{{ submissions_table(submissions) }}</div>
     </div>
+
+    {% if same_elsewhere %}
+    <div class="card border-warning mb-4">
+      <div class="card-header text-warning">Already on Kaggle under another name</div>
+      <div class="card-body small">
+        <p>
+          These submissions have the same predictions as this experiment (99.5%+ of test rows), so uploading
+          it again would only repeat their score. <code>g3 submit</code> refuses it unless you add
+          <code>--resubmit</code>.
+        </p>
+        <table class="table table-sm mb-0">
+          <thead><tr><th>Time (Taipei)</th><th>Member</th><th>Filed as</th><th class="text-end">Same</th><th class="text-end">Public</th></tr></thead>
+          <tbody>
+            {% for p in same_elsewhere %}
+            <tr>
+              <td>{{ p.submitted_at | taipei }}</td>
+              <td>{{ p.member or "-" }}</td>
+              <td>{% if p.exp_id %}<a href="/experiments/{{ p.exp_id }}" class="font-monospace">{{ p.exp_id }}</a>{% else %}<span class="text-secondary">not linked</span>{% endif %}</td>
+              <td class="text-end font-monospace">{{ "%.1f" | format(100 * p.agreement) }}%</td>
+              <td class="text-end font-monospace">{{ p.public_score | score }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+    {% endif %}
   </div>
 
   <div class="col-lg-4">
