@@ -7,7 +7,7 @@ LABEL org.opencontainers.image.source="https://github.com/stevenrhenaldy/group3-
       org.opencontainers.image.description="Group 3 hub: tracking website and automation API"
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends git ca-certificates \
+    && apt-get install -y --no-install-recommends git ca-certificates tini \
     && rm -rf /var/lib/apt/lists/*
 
 # Fixed uid 1000 so the host's ./data directory can be owned by the same id.
@@ -41,4 +41,6 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=120s --retries=3 \
 
 USER hub
 
-ENTRYPOINT ["/app/scripts/entrypoint.sh"]
+# tini is PID 1 and collects finished orphans. Every `git fetch` leaves one (its detached
+# `git maintenance`); with uvicorn as PID 1 they stay as zombies until the PID limit is hit.
+ENTRYPOINT ["tini", "--", "/app/scripts/entrypoint.sh"]
