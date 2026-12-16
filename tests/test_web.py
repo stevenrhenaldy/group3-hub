@@ -65,7 +65,7 @@ def test_dev_login_then_dashboard(client, conn, registry):
     _login(client, "alice")
     response = client.get("/")
     assert response.status_code == 200
-    assert 'ml-auto">alice<' in response.text
+    assert 'navbar-text me-3">alice<' in response.text
     top_id = status.experiment_summaries(conn, registry.snapshot)[0].id
     assert top_id in response.text
 
@@ -128,7 +128,7 @@ def test_callback_logs_in_member_and_redirects_to_next(client, monkeypatch):
     )
     assert response.status_code == 303
     assert response.headers["location"] == "/submissions"
-    assert 'ml-auto">bob<' in client.get("/submissions").text
+    assert 'navbar-text me-3">bob<' in client.get("/submissions").text
 
 
 def test_callback_non_member_gets_403_naming_login(client, monkeypatch):
@@ -178,7 +178,7 @@ def test_dashboard_shows_member_counts(client, conn):
     db.upsert_submissions(conn, [_submission(1, "bob", "bob-001-other", "bob run")])
     _login(client)
     response = client.get("/")
-    assert re.search(r"<td>bob</td>\s*<td class=\"text-right font-mono\">1</td>", response.text)
+    assert re.search(r"<td>bob</td>\s*<td class=\"text-end font-monospace\">1</td>", response.text)
     assert "bob-001-other" in response.text
 
 
@@ -478,9 +478,3 @@ def test_submissions_page_lists_the_experiments_once(client, conn):
     assert page.count('list="experiment-choices"') == 3
     assert page.count('<datalist id="experiment-choices">') == 1
     assert page.count('<option value="alice-001-base">') == 1
-
-
-def test_static_files_are_versioned_by_content(client):
-    page = client.get("/login").text
-    url = re.search(r'src="(/static/hub\.js\?v=[0-9a-f]{12})"', page).group(1)
-    assert client.get(url).status_code == 200

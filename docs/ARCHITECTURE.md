@@ -27,7 +27,7 @@ members' browser ──GitHub login─▶  /*  (pages)├─ FastAPI app (hub.ma
   submission order) from the registry clone: `PYTHONPATH=$HUB_REGISTRY_DIR/src` and
   `G3_REPO=$HUB_REGISTRY_DIR`. After each registry pull the g3 caches are cleared so
   `team.yaml` / records are re-read. Changes to g3 *code* need a container restart.
-- **Python 3.12**, FastAPI, Jinja2 + daisyUI (CSS built with npm, no JS framework), stdlib `sqlite3` (no ORM),
+- **Python 3.12**, FastAPI, Jinja2 + Bootstrap 5 (CDN), stdlib `sqlite3` (no ORM),
   `httpx` (GitHub OAuth), `boto3` (R2), `kaggle` (Kaggle API), `pydantic-settings`.
 
 ## Modules (src/hub)

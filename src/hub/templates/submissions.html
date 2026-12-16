@@ -2,32 +2,32 @@
 {% from "macros.html" import submissions_table with context %}
 {% block title %}Submissions{% endblock %}
 {% block content %}
-<h1 class="mb-6 text-2xl font-semibold">Submissions</h1>
+<h1 class="h3 mb-4">Submissions</h1>
 
 {% if to_answer %}
-<div class="alert alert-info alert-soft mb-6">
-  <p>
-    Some submissions could not be linked to an experiment: no <code>[member][exp-id]</code> description,
-    and their labels match no merged bundle. If you submitted one, type part of the experiment's
-    id in its box and pick it from the list (use the public score to recognise it).
-  </p>
+<div class="alert alert-info small">
+  Some submissions could not be linked to an experiment: no <code>[member][exp-id]</code> description,
+  and their labels match no merged bundle. If you submitted one, type part of the experiment's
+  id in its box and pick it from the list (use the public score to recognise it).
 </div>
 {% endif %}
 
-<form method="get" action="/submissions" class="mb-6 flex flex-wrap items-end gap-3">
-  <div>
-    <label for="member" class="mb-1 block text-sm">Member</label>
-    <select id="member" name="member" class="select select-sm w-48">
+<form method="get" action="/submissions" class="row g-2 align-items-end mb-4">
+  <div class="col-sm-3">
+    <label for="member" class="form-label small">Member</label>
+    <select id="member" name="member" class="form-select form-select-sm">
       <option value="">All</option>
       {% for name in members %}
       <option value="{{ name }}"{% if name == selected %} selected{% endif %}>{{ name }}</option>
       {% endfor %}
     </select>
   </div>
-  <button type="submit" class="btn btn-sm btn-primary">Apply</button>
+  <div class="col-sm-3">
+    <button type="submit" class="btn btn-sm btn-primary">Apply</button>
+  </div>
 </form>
 
-<div class="card card-border bg-base-100">
+<div class="card">
   <div class="card-body">{{ submissions_table(rows, to_answer, choices) }}</div>
 </div>
 {% endblock %}

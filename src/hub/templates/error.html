@@ -1,9 +1,9 @@
 {% extends "base.html" %}
 {% block title %}{{ title }}{% endblock %}
 {% block content %}
-<div class="mx-auto max-w-lg py-12 text-center">
-  <h1 class="mb-3 text-2xl font-semibold">{{ title }}</h1>
-  <p class="mb-6 text-base-content/70">{{ message }}</p>
-  <a class="btn btn-soft" href="{{ '/' if member else '/login' }}">{{ 'Back to the dashboard' if member else 'Go to sign in' }}</a>
+<div class="mx-auto text-center" style="max-width: 32rem;">
+  <h1 class="h3 mb-3">{{ title }}</h1>
+  <p class="text-secondary">{{ message }}</p>
+  <a class="btn btn-outline-secondary" href="{{ '/' if member else '/login' }}">{{ 'Back to the dashboard' if member else 'Go to sign in' }}</a>
 </div>
 {% endblock %}

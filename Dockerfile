@@ -1,12 +1,3 @@
-# Stylesheet: Tailwind CSS + daisyUI. Only the generated app.css goes into the hub image.
-FROM node:24-slim AS css
-WORKDIR /build
-COPY package.json package-lock.json ./
-RUN npm ci --no-fund --no-audit
-COPY styles/ ./styles/
-COPY src/hub/templates/ ./src/hub/templates/
-RUN npm run build
-
 # Hub image. Runtime state lives in /data (bind-mounted from ./data on the host).
 # The g3 package is NOT baked in: scripts/entrypoint.sh clones the private registry
 # into /data/registry at container start and puts it on PYTHONPATH.
@@ -29,7 +20,6 @@ WORKDIR /app
 COPY pyproject.toml ./
 COPY src/ ./src/
 COPY scripts/ ./scripts/
-COPY --from=css /build/src/hub/static/app.css ./src/hub/static/app.css
 
 RUN pip install --no-cache-dir . \
     && chmod 0755 /app/scripts/entrypoint.sh

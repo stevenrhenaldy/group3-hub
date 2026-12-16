@@ -1,17 +1,16 @@
 {% extends "base.html" %}
-{% from "macros.html" import experiment_link with context %}
 {% block title %}Waiting on{% endblock %}
 
 {% macro weights_list(models) -%}
-<ul class="space-y-2">
+<ul class="list-unstyled mb-0">
   {% for m in models %}
-  <li class="break-words">
-    {% if m.cv_macro_f1 is none %}<span class="font-mono">{{ m.id }}</span>
-    <span class="text-base-content/70">bundle not merged yet</span>
-    {% else %}{{ experiment_link(m.id) }}
-    <span class="text-base-content/70">CV {{ m.cv_macro_f1 | score }}</span>{% endif %}
+  <li class="mb-2">
+    {% if m.cv_macro_f1 is none %}<span class="font-monospace">{{ m.id }}</span>
+    <span class="small text-secondary">bundle not merged yet</span>
+    {% else %}<a href="/experiments/{{ m.id }}" class="font-monospace text-break">{{ m.id }}</a>
+    <span class="small text-secondary">CV {{ m.cv_macro_f1 | score }}</span>{% endif %}
     {% if m.uploaded %}
-    <div class="text-info">Uploaded. Only the PR with its <code>weights.json</code> is missing.</div>
+    <div class="small text-info">Uploaded. Only the PR with its <code>weights.json</code> is missing.</div>
     {% endif %}
   </li>
   {% endfor %}
@@ -19,15 +18,15 @@
 {%- endmacro %}
 
 {% block content %}
-<h1 class="mb-2 text-2xl font-semibold">Waiting on</h1>
-<p class="mb-6 text-sm text-base-content/70">
+<h1 class="h3 mb-1">Waiting on</h1>
+<p class="text-secondary small">
   What each member still has to do. Weights that are not uploaded exist only on their owner's computer.
 </p>
 
-<section class="card card-border mb-6 bg-base-100">
-  <div class="card-body">
-    <h2 class="card-title">How to upload weights</h2>
-    <ol class="list-decimal space-y-1 pl-5">
+<div class="card mb-4">
+  <div class="card-header">How to upload weights</div>
+  <div class="card-body small">
+    <ol class="mb-0 ps-3">
       <li><code>git switch main &amp;&amp; git pull</code>, then <code>git switch -c &lt;you&gt;/weights-&lt;id&gt;</code></li>
       <li><code>g3 upload &lt;id&gt; &lt;weight files&gt;</code>, with the files that produce <code>test_logits</code>
         (run <code>g3 auth</code> first if it says you are not signed in)</li>
@@ -35,41 +34,41 @@
         weight files themselves.</li>
     </ol>
   </div>
-</section>
+</div>
 
 {% for todo in todos %}
-<section class="card card-border mb-4 bg-base-100{% if todo.member == member %} border-warning{% endif %}" id="{{ todo.member }}">
+<div class="card mb-3{% if todo.member == member %} border-warning{% endif %}" id="{{ todo.member }}">
+  <div class="card-header d-flex justify-content-between">
+    <span class="fw-semibold">{{ todo.member }}{% if todo.member == member %} (you){% endif %}</span>
+    {% if todo.needed %}<span class="badge text-bg-warning">{{ todo.needed | length }} needed for the final</span>{% endif %}
+  </div>
   <div class="card-body">
-    <div class="flex flex-wrap items-center justify-between gap-2">
-      <h2 class="card-title">{{ todo.member }}{% if todo.member == member %} (you){% endif %}</h2>
-      {% if todo.needed %}<span class="badge badge-warning">{{ todo.needed | length }} needed for the final</span>{% endif %}
-    </div>
     {% if todo.needed %}
-    <h3 class="font-semibold">Upload first: weights of our best models</h3>
+    <h2 class="h6">Upload first: weights of our best models</h2>
     {{ weights_list(todo.needed) }}
-    <details class="my-2">
-      <summary class="cursor-pointer">Reminder to paste in the team chat</summary>
+    <details class="my-3 small">
+      <summary>Reminder to paste in the team chat</summary>
       <div class="code-box my-2" id="reminder-{{ todo.member }}">Hi {{ todo.member }}! These models are among our best, but we can't pick them for the final until their weights are uploaded:
 {% for m in todo.needed %}- {{ m.id }}{% if m.uploaded %} (uploaded, only the weights.json PR is missing){% endif %}
 {% endfor %}How to do it: {{ base_url }}/waiting#{{ todo.member }}</div>
-      <button type="button" class="btn btn-sm btn-primary" data-copy="reminder-{{ todo.member }}">Copy</button>
+      <button type="button" class="btn btn-sm btn-outline-primary" data-copy="reminder-{{ todo.member }}">Copy</button>
     </details>
     {% endif %}
     {% if todo.unlinked %}
-    <p>
-      <a class="link link-info link-hover" href="/submissions?member={{ todo.member }}">{{ todo.unlinked }} submission{{ "" if todo.unlinked == 1 else "s" }}</a>
+    <p class="mb-2">
+      <a href="/submissions?member={{ todo.member }}">{{ todo.unlinked }} submission{{ "" if todo.unlinked == 1 else "s" }}</a>
       not linked to an experiment.
     </p>
     {% endif %}
     {% if todo.other %}
     <details>
-      <summary class="cursor-pointer">{{ todo.other | length }} other model{{ "" if todo.other | length == 1 else "s" }} without weights (less urgent)</summary>
+      <summary class="small">{{ todo.other | length }} other model{{ "" if todo.other | length == 1 else "s" }} without weights (less urgent)</summary>
       <div class="mt-2">{{ weights_list(todo.other) }}</div>
     </details>
     {% endif %}
   </div>
-</section>
+</div>
 {% else %}
-<div class="alert alert-success alert-soft">Nothing. Every model has its weights and every submission has its experiment.</div>
+<div class="alert alert-success">Nothing. Every model has its weights and every submission has its experiment.</div>
 {% endfor %}
 {% endblock %}

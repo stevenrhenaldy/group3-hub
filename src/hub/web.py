@@ -1,7 +1,6 @@
-"""HTML pages (Jinja2 + daisyUI) and GitHub login.
+"""HTML pages (Jinja2 + Bootstrap 5 from CDN) and GitHub login.
 
-Templates live in src/hub/templates (base.html + one per page); static/ holds hub.js
-and app.css, which `npm run build` generates from styles/app.css (see README, "Styles").
+Templates live in src/hub/templates (base.html + one per page); static/ holds hub.css.
 Use `templates = Jinja2Templates(directory=Path(__file__).parent / "templates")`.
 Times are shown in Asia/Taipei (team.quota.timezone). Data comes from
 `request.app.state.registry.snapshot` and the db (deps.get_conn). Use hub.status
@@ -60,7 +59,6 @@ member name, logout form). All forms include a hidden `csrf` input from session[
 
 from __future__ import annotations
 
-import hashlib
 import secrets
 from datetime import datetime
 from pathlib import Path
@@ -82,19 +80,6 @@ router = APIRouter()
 
 templates = Jinja2Templates(directory=Path(__file__).parent / "templates")
 
-STATIC_DIR = Path(__file__).parent / "static"
-
-
-def _static_url(name: str) -> str:
-    """URL of a static file that changes with its content, so no browser or Cloudflare cache
-    keeps serving the previous release's file."""
-    path = STATIC_DIR / name
-    version = hashlib.sha256(path.read_bytes()).hexdigest()[:12] if path.is_file() else "missing"
-    return f"/static/{name}?v={version}"
-
-
-templates.env.globals["static_url"] = _static_url
-
 
 @pass_context
 def _taipei(context: Context, value: datetime | str | None) -> str:
@@ -111,6 +96,11 @@ def _score(value: float | None) -> str:
     return "-" if value is None else f"{value:.4f}"
 
 
+def _pct(part: int, whole: int) -> int:
+    """Percentage of `whole` used by `part`, capped at 100 (for progress bars)."""
+    return min(100, round(100 * part / whole)) if whole else 0
+
+
 def _millions(value: int) -> str:
     return f"{value / 1_000_000:.3f}"
 
@@ -125,7 +115,7 @@ def _merge_query(params, **updates: str) -> str:
 
 
 templates.env.filters.update(
-    taipei=_taipei, score=_score, millions=_millions, megabytes=_megabytes,
+    taipei=_taipei, score=_score, pct=_pct, millions=_millions, megabytes=_megabytes,
     merge_query=_merge_query,
 )
 

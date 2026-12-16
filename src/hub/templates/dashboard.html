@@ -3,127 +3,138 @@
 {% block title %}Dashboard{% endblock %}
 {% block content %}
 {% set q = quota %}
-<h1 class="mb-6 text-2xl font-semibold">Dashboard</h1>
+<h1 class="h3 mb-4">Dashboard</h1>
 
 {% if weights_needed %}
-<div class="alert alert-warning alert-soft mb-4">
-  <div>
-    <div class="font-semibold">Please upload your weights</div>
-    {{ weights_needed | length }} of your models {{ "is" if weights_needed | length == 1 else "are" }} among our best
-    results, but cannot be a final pick until the weights are in the registry.
-    <a href="/waiting#{{ member }}" class="link">See which ones and how</a>.
-  </div>
+<div class="alert alert-warning">
+  <div class="fw-semibold">Please upload your weights</div>
+  {{ weights_needed | length }} of your models {{ "is" if weights_needed | length == 1 else "are" }} among our best
+  results, but cannot be a final pick until the weights are in the registry.
+  <a href="/waiting#{{ member }}" class="alert-link">See which ones and how</a>.
 </div>
 {% endif %}
 
 {% if unanswered %}
-<div class="alert alert-warning alert-soft mb-4">
-  <p>
-    {{ unanswered }} of your submissions {{ "is" if unanswered == 1 else "are" }} not linked to an experiment.
-    <a href="/submissions?member={{ member }}" class="link">Say which experiment</a> so its public
-    score counts.
-  </p>
+<div class="alert alert-warning">
+  {{ unanswered }} of your submissions {{ "is" if unanswered == 1 else "are" }} not linked to an experiment.
+  <a href="/submissions?member={{ member }}" class="alert-link">Say which experiment</a> so its public
+  score counts.
 </div>
 {% endif %}
 
-<div class="mb-6 grid gap-6 lg:grid-cols-3">
-  <section class="card card-border min-w-0 bg-base-100 lg:col-span-2">
-    <div class="card-body">
-      <h2 class="card-title">Today's quota</h2>
-      <div>
-        <div class="flex justify-between">
+<div class="row g-4 mb-4">
+  <div class="col-lg-8">
+    <div class="card h-100">
+      <div class="card-header">Today's quota</div>
+      <div class="card-body">
+        <div class="d-flex justify-content-between small">
           <span>Team submissions</span>
-          <span class="font-mono">{{ q.team_used }} / {{ q.team_daily }}</span>
+          <span class="font-monospace">{{ q.team_used }} / {{ q.team_daily }}</span>
         </div>
-        <progress class="progress progress-info" value="{{ q.team_used }}" max="{{ q.team_daily }}" aria-label="Team submissions used"></progress>
-      </div>
-      <div>
-        <div class="flex justify-between">
-          <span>Extra pool</span>
-          <span class="font-mono">{{ q.extras_used }} / {{ q.extra_pool }}</span>
+        <div class="progress mb-3" role="progressbar" aria-label="Team submissions used">
+          <div class="progress-bar" style="width: {{ q.team_used | pct(q.team_daily) }}%"></div>
         </div>
-        <progress class="progress progress-info" value="{{ q.extras_used }}" max="{{ q.extra_pool }}" aria-label="Extra pool used"></progress>
-      </div>
 
-      <div class="mt-2 grid gap-6 md:grid-cols-2">
-        <table class="table table-sm">
-          <thead><tr><th>Member</th><th class="text-right">Today</th></tr></thead>
-          <tbody>
-            {% for name, count in q.per_member.items() %}
-            <tr{% if name == q.member %} class="bg-base-200"{% endif %}>
-              <td>{{ name }}</td>
-              <td class="text-right font-mono">{{ count }}</td>
-            </tr>
-            {% endfor %}
-            <tr>
-              <td class="text-base-content/70">unattributed</td>
-              <td class="text-right font-mono">{{ q.unattributed }}</td>
-            </tr>
-          </tbody>
-        </table>
-        <div>
-          <p class="mb-1 text-base-content/70">You ({{ q.member }})</p>
-          {% if q.allowed %}
-          <span class="badge badge-success">can submit now</span>
-          {% else %}
-          <span class="badge badge-error">cannot submit now</span>
-          {% endif %}
-          <p class="mt-2">{{ q.reason }}</p>
+        <div class="d-flex justify-content-between small">
+          <span>Extra pool</span>
+          <span class="font-monospace">{{ q.extras_used }} / {{ q.extra_pool }}</span>
+        </div>
+        <div class="progress mb-4" role="progressbar" aria-label="Extra pool used">
+          <div class="progress-bar bg-info" style="width: {{ q.extras_used | pct(q.extra_pool) }}%"></div>
+        </div>
+
+        <div class="row g-3">
+          <div class="col-md-7">
+            <table class="table table-sm mb-0">
+              <thead><tr><th>Member</th><th class="text-end">Today</th></tr></thead>
+              <tbody>
+                {% for name, count in q.per_member.items() %}
+                <tr{% if name == q.member %} class="table-active"{% endif %}>
+                  <td>{{ name }}</td>
+                  <td class="text-end font-monospace">{{ count }}</td>
+                </tr>
+                {% endfor %}
+                <tr>
+                  <td class="text-secondary">unattributed</td>
+                  <td class="text-end font-monospace">{{ q.unattributed }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="col-md-5">
+            <p class="mb-1 small text-secondary">You ({{ q.member }})</p>
+            {% if q.allowed %}
+            <span class="badge bg-success">can submit now</span>
+            {% else %}
+            <span class="badge bg-danger">cannot submit now</span>
+            {% endif %}
+            <p class="small mt-2 mb-0">{{ q.reason }}</p>
+          </div>
         </div>
       </div>
     </div>
-  </section>
+  </div>
 
-  <section class="card card-border bg-base-100">
-    <div class="card-body">
-      <h2 class="card-title">Quota timing</h2>
-      <ul class="divide-y divide-base-content/10">
-        <li class="fact"><span>Extra pool opens</span><span>{{ q.opens_at | taipei }}</span></li>
-        <li class="fact"><span>Opens in</span><span class="font-mono" data-countdown="{{ q.opens_at.isoformat() }}"></span></li>
-        <li class="fact"><span>Kaggle day resets</span><span>{{ q.resets_at | taipei }}</span></li>
-        <li class="fact"><span>Resets in</span><span class="font-mono" data-countdown="{{ q.resets_at.isoformat() }}"></span></li>
+  <div class="col-lg-4">
+    <div class="card h-100">
+      <div class="card-header">Quota timing</div>
+      <ul class="list-group list-group-flush small">
+        <li class="list-group-item d-flex justify-content-between">
+          <span>Extra pool opens</span>
+          <span>{{ q.opens_at | taipei }}</span>
+        </li>
+        <li class="list-group-item d-flex justify-content-between">
+          <span>Opens in</span>
+          <span class="font-monospace" data-countdown="{{ q.opens_at.isoformat() }}"></span>
+        </li>
+        <li class="list-group-item d-flex justify-content-between">
+          <span>Kaggle day resets</span>
+          <span>{{ q.resets_at | taipei }}</span>
+        </li>
+        <li class="list-group-item d-flex justify-content-between">
+          <span>Resets in</span>
+          <span class="font-monospace" data-countdown="{{ q.resets_at.isoformat() }}"></span>
+        </li>
       </ul>
     </div>
-  </section>
-</div>
-
-<div class="mb-6 grid gap-6 xl:grid-cols-2">
-  {{ leaderboard("Top experiments by CV", top_cv, "cv") }}
-  {{ leaderboard("Top experiments by public score", top_public, "public") }}
-</div>
-
-<section class="card card-border mb-6 bg-base-100">
-  <div class="card-body">
-    <div class="flex items-center justify-between">
-      <h2 class="card-title">Latest submissions</h2>
-      <a href="/submissions" class="link link-info link-hover">all</a>
-    </div>
-    {{ submissions_table(recent) }}
   </div>
-</section>
+</div>
 
-<section class="card card-border bg-base-100">
-  <div class="card-body">
-    <h2 class="card-title">Sync status</h2>
-    <div class="grid gap-4 md:grid-cols-3">
-      <div>
-        <div class="text-base-content/70">Registry</div>
-        <div class="font-mono">{{ registry_commit[:7] if registry_commit else "not synced" }}</div>
+<div class="row g-4 mb-4">
+  <div class="col-lg-6">{{ leaderboard("Top experiments by CV", top_cv, "cv") }}</div>
+  <div class="col-lg-6">{{ leaderboard("Top experiments by public score", top_public, "public") }}</div>
+</div>
+
+<div class="card mb-4">
+  <div class="card-header d-flex justify-content-between">
+    <span>Latest submissions</span>
+    <a href="/submissions" class="small">all</a>
+  </div>
+  <div class="card-body">{{ submissions_table(recent) }}</div>
+</div>
+
+<div class="card">
+  <div class="card-header">Sync status</div>
+  <div class="card-body small">
+    <div class="row g-3">
+      <div class="col-md-4">
+        <div class="text-secondary">Registry</div>
+        <div class="font-monospace">{{ registry_commit[:7] if registry_commit else "not synced" }}</div>
         <div>synced {{ registry_synced_at | taipei }}</div>
       </div>
-      <div>
-        <div class="text-base-content/70">Kaggle</div>
+      <div class="col-md-4">
+        <div class="text-secondary">Kaggle</div>
         <div>synced {{ q.synced_at | taipei }}</div>
       </div>
-      <div>
-        <div class="text-base-content/70">Last Kaggle error</div>
+      <div class="col-md-4">
+        <div class="text-secondary">Last Kaggle error</div>
         {% if kaggle_sync_error %}
-        <div class="font-mono break-words text-error">{{ kaggle_sync_error }}</div>
+        <div class="text-danger font-monospace text-break">{{ kaggle_sync_error }}</div>
         {% else %}
         <div>none</div>
         {% endif %}
       </div>
     </div>
   </div>
-</section>
+</div>
 {% endblock %}

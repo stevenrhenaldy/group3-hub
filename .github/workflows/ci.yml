@@ -36,14 +36,3 @@ jobs:
         env:
           G3_TEST_REGISTRY: ${{ github.workspace }}/registry
         run: pytest -q
-
-  css:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
-        with:
-          node-version: "24"
-          cache: npm
-      - name: Build the stylesheet
-        run: npm ci && npm run build
