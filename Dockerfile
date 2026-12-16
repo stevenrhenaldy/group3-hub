@@ -24,6 +24,10 @@ COPY scripts/ ./scripts/
 RUN pip install --no-cache-dir . \
     && chmod 0755 /app/scripts/entrypoint.sh
 
+# Fail the build, not the sync, when a dependency of the Kaggle client is missing.
+# Importing kaggle needs credentials to be set; these are placeholders and are not sent anywhere.
+RUN KAGGLE_USERNAME=build KAGGLE_KEY=build python -c "import kaggle.api.kaggle_api_extended"
+
 ENV HUB_DATABASE_PATH=/data/hub.sqlite3 \
     HUB_REGISTRY_DIR=/data/registry \
     PYTHONUNBUFFERED=1
