@@ -10,3 +10,5 @@ backups/
 .pytest_cache/
 .venv/
 venv/
+node_modules/
+src/hub/static/app.css

@@ -12,3 +12,7 @@ data/
 *.sqlite3
 *.sqlite3-*
 backups/
+
+# CSS build: npm packages and the generated stylesheet (see README, "Styles")
+node_modules/
+src/hub/static/app.css

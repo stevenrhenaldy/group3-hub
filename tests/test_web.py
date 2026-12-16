@@ -65,7 +65,7 @@ def test_dev_login_then_dashboard(client, conn, registry):
     _login(client, "alice")
     response = client.get("/")
     assert response.status_code == 200
-    assert 'navbar-text me-3">alice<' in response.text
+    assert 'ml-auto">alice<' in response.text
     top_id = status.experiment_summaries(conn, registry.snapshot)[0].id
     assert top_id in response.text
 
@@ -128,7 +128,7 @@ def test_callback_logs_in_member_and_redirects_to_next(client, monkeypatch):
     )
     assert response.status_code == 303
     assert response.headers["location"] == "/submissions"
-    assert 'navbar-text me-3">bob<' in client.get("/submissions").text
+    assert 'ml-auto">bob<' in client.get("/submissions").text
 
 
 def test_callback_non_member_gets_403_naming_login(client, monkeypatch):
@@ -178,7 +178,7 @@ def test_dashboard_shows_member_counts(client, conn):
     db.upsert_submissions(conn, [_submission(1, "bob", "bob-001-other", "bob run")])
     _login(client)
     response = client.get("/")
-    assert re.search(r"<td>bob</td>\s*<td class=\"text-end font-monospace\">1</td>", response.text)
+    assert re.search(r"<td>bob</td>\s*<td class=\"text-right font-mono\">1</td>", response.text)
     assert "bob-001-other" in response.text
 
 
@@ -445,3 +445,42 @@ def test_experiment_page_links_to_the_code_folder_on_github(client, fake_registr
 
     shutil.rmtree(fake_registry / "results" / "bob" / "bob-001-other" / "code")
     assert f'href="{repo}/results/bob/bob-001-other"' in client.get("/experiments/bob-001-other").text
+
+
+# ------------------------------------------------------------------ waiting on, experiment search
+
+
+def test_waiting_page_lists_missing_weights_with_a_reminder(client):
+    _login(client, "alice")
+    page = client.get("/waiting").text
+    assert 'id="bob"' in page and "/experiments/bob-001-other" in page
+    assert "Hi bob!" in page and "/waiting#bob" in page
+    assert "Hi alice!" not in page
+
+
+def test_waiting_page_needs_login(client):
+    response = client.get("/waiting", follow_redirects=False)
+    assert response.status_code == 303
+
+
+def test_only_the_owner_is_reminded_on_the_dashboard(client):
+    _login(client, "bob")
+    page = client.get("/").text
+    assert "Please upload your weights" in page and 'href="/waiting#bob"' in page
+    _login(client, "alice")
+    assert "Please upload your weights" not in client.get("/").text
+
+
+def test_submissions_page_lists_the_experiments_once(client, conn):
+    db.upsert_submissions(conn, [_unlinked(ref, "bob") for ref in (1, 2, 3)])
+    _login(client, "bob")
+    page = client.get("/submissions").text
+    assert page.count('list="experiment-choices"') == 3
+    assert page.count('<datalist id="experiment-choices">') == 1
+    assert page.count('<option value="alice-001-base">') == 1
+
+
+def test_static_files_are_versioned_by_content(client):
+    page = client.get("/login").text
+    url = re.search(r'src="(/static/hub\.js\?v=[0-9a-f]{12})"', page).group(1)
+    assert client.get(url).status_code == 200

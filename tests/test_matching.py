@@ -50,3 +50,14 @@ def test_best_match_needs_near_identity_and_a_clear_winner():
     assert best_match(_labels(b[:1000]), {"a": a}) is None  # 95%: too far from a
     assert best_match(_labels(a), {"a": a, "copy": a.copy()}) is None  # two identical bundles
     assert best_match(_labels(a), {}) is None
+
+
+def test_exact_copy_wins_over_a_nearly_identical_bundle():
+    a = np.random.default_rng(0).integers(0, 5, 1000)
+    sibling = a.copy()
+    sibling[:8] = (sibling[:8] + 1) % 5  # soups sharing most runs: 99.2%
+    almost = a.copy()
+    almost[:1] = (almost[:1] + 1) % 5
+
+    assert best_match(_labels(a), {"a": a, "sibling": sibling}) == Match("a", 1.0)
+    assert best_match(_labels(almost), {"a": a, "sibling": sibling}) is None  # not exact: still ambiguous

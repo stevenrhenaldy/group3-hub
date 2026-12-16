@@ -1,214 +1,220 @@
 {% extends "base.html" %}
-{% from "macros.html" import submissions_table, verdict_badge with context %}
+{% from "macros.html" import compare_badge, experiment_link, submissions_table, verdict_badge with context %}
 {% block title %}{{ exp.record.id }}{% endblock %}
+
+{# One column of scores per held-out user or per K. #}
+{% macro score_table(label, scores) -%}
+<table class="table table-sm">
+  <thead><tr><th>{{ label }}</th><th class="text-right">F1</th></tr></thead>
+  <tbody>
+    {% for name, value in scores.items() | sort %}
+    <tr><td>{{ name }}</td><td class="text-right font-mono">{{ value | score }}</td></tr>
+    {% endfor %}
+  </tbody>
+</table>
+{%- endmacro %}
+
 {% block content %}
 {% set rec = exp.record %}
 {% set cv = exp.cv %}
-<nav aria-label="breadcrumb">
-  <ol class="breadcrumb small">
-    <li class="breadcrumb-item"><a href="/experiments">Experiments</a></li>
-    <li class="breadcrumb-item active font-monospace" aria-current="page">{{ rec.id }}</li>
-  </ol>
+<nav class="breadcrumbs mb-2 text-sm" aria-label="Breadcrumb">
+  <ul>
+    <li><a href="/experiments">Experiments</a></li>
+    <li class="font-mono" aria-current="page">{{ rec.id }}</li>
+  </ul>
 </nav>
 
-<div class="d-flex flex-wrap justify-content-between align-items-start gap-2 mb-3">
-  <div>
-    <h1 class="h3 mb-1">{{ rec.title }}</h1>
-    <div class="text-secondary small">
-      <span class="font-monospace">{{ rec.id }}</span> &middot; owner {{ rec.owner }}
+<div class="mb-6 flex flex-wrap items-start justify-between gap-4">
+  <div class="max-w-4xl min-w-0">
+    <h1 class="mb-2 text-2xl font-semibold break-words">{{ rec.title }}</h1>
+    <div class="text-sm break-words text-base-content/70">
+      <span class="font-mono">{{ rec.id }}</span> &middot; owner {{ rec.owner }}
       &middot; {{ rec.kind }} &middot; {{ rec.date }}
       &middot; {{ verdict_badge(rec.verdict) }}
     </div>
   </div>
-  <div class="small text-end">
+  <div class="text-sm">
     <div>{{ rec.params | millions }} M params</div>
     {% if public_best is not none %}<div>public best {{ public_best | score }}</div>{% endif %}
-    <a href="{{ code_url }}" class="btn btn-sm btn-outline-light mt-2" target="_blank" rel="noopener">Code on GitHub</a>
+    <a href="{{ code_url }}" class="btn btn-sm btn-soft mt-2" target="_blank" rel="noopener">Code on GitHub</a>
   </div>
 </div>
 
-<div class="row g-4">
-  <div class="col-lg-8">
-    <div class="card mb-4">
-      <div class="card-body">
-        <h2 class="h6 text-secondary">Hypothesis</h2>
-        <p>{{ rec.hypothesis }}</p>
-        <h2 class="h6 text-secondary">Conclusion</h2>
-        <p>{{ rec.conclusion }}</p>
-        <h2 class="h6 text-secondary">Inference</h2>
-        <p>{{ rec.inference }}</p>
+<div class="grid items-start gap-6 lg:grid-cols-3">
+  <div class="min-w-0 space-y-6 lg:col-span-2">
+    <div class="card card-border bg-base-100">
+      <div class="card-body space-y-2">
+        {% for label, text in [("Hypothesis", rec.hypothesis), ("Conclusion", rec.conclusion), ("Inference", rec.inference)] %}
+        <section>
+          <h2 class="mb-1 font-semibold text-base-content/70">{{ label }}</h2>
+          <p class="break-words">{{ text }}</p>
+        </section>
+        {% endfor %}
         {% if rec.reproduce %}
-        <h2 class="h6 text-secondary">Reproduce</h2>
-        <pre class="code-box font-monospace small mb-0">{{ rec.reproduce }}</pre>
+        <section>
+          <h2 class="mb-1 font-semibold text-base-content/70">Reproduce</h2>
+          <pre class="code-box">{{ rec.reproduce }}</pre>
+        </section>
         {% endif %}
       </div>
     </div>
 
-    <div class="card mb-4">
-      <div class="card-header">Notes</div>
+    <section class="card card-border bg-base-100">
       <div class="card-body">
+        <h2 class="card-title">Notes</h2>
         {% if rec.notes %}
-        <div class="pre-wrap">{{ rec.notes }}</div>
+        <div class="break-words whitespace-pre-wrap">{{ rec.notes }}</div>
         {% else %}
-        <span class="text-secondary">No notes.</span>
+        <p class="text-base-content/70">No notes.</p>
         {% endif %}
       </div>
-    </div>
+    </section>
 
-    <div class="card mb-4">
-      <div class="card-header">Submissions of this experiment</div>
-      <div class="card-body">{{ submissions_table(submissions) }}</div>
-    </div>
+    <section class="card card-border bg-base-100">
+      <div class="card-body">
+        <h2 class="card-title">Submissions of this experiment</h2>
+        {{ submissions_table(submissions) }}
+      </div>
+    </section>
 
     {% if same_elsewhere %}
-    <div class="card border-warning mb-4">
-      <div class="card-header text-warning">Already on Kaggle under another name</div>
-      <div class="card-body small">
+    <section class="card card-border border-warning bg-base-100">
+      <div class="card-body">
+        <h2 class="card-title text-warning">Already on Kaggle under another name</h2>
         <p>
           These submissions have the same predictions as this experiment (99.5%+ of test rows), so uploading
           it again would only repeat their score. <code>g3 submit</code> refuses it unless you add
           <code>--resubmit</code>.
         </p>
-        <table class="table table-sm mb-0">
-          <thead><tr><th>Time (Taipei)</th><th>Member</th><th>Filed as</th><th class="text-end">Same</th><th class="text-end">Public</th></tr></thead>
-          <tbody>
-            {% for p in same_elsewhere %}
-            <tr>
-              <td>{{ p.submitted_at | taipei }}</td>
-              <td>{{ p.member or "-" }}</td>
-              <td>{% if p.exp_id %}<a href="/experiments/{{ p.exp_id }}" class="font-monospace">{{ p.exp_id }}</a>{% else %}<span class="text-secondary">not linked</span>{% endif %}</td>
-              <td class="text-end font-monospace">{{ "%.1f" | format(100 * p.agreement) }}%</td>
-              <td class="text-end font-monospace">{{ p.public_score | score }}</td>
-            </tr>
-            {% endfor %}
-          </tbody>
-        </table>
+        <div class="overflow-x-auto">
+          <table class="table table-sm">
+            <thead><tr><th>Time (Taipei)</th><th>Member</th><th>Filed as</th><th class="text-right">Same</th><th class="text-right">Public</th></tr></thead>
+            <tbody>
+              {% for p in same_elsewhere %}
+              <tr>
+                <td class="whitespace-nowrap">{{ p.submitted_at | taipei }}</td>
+                <td>{{ p.member or "-" }}</td>
+                <td>{% if p.exp_id %}{{ experiment_link(p.exp_id) }}{% else %}<span class="text-base-content/70">not linked</span>{% endif %}</td>
+                <td class="text-right font-mono">{{ "%.1f" | format(100 * p.agreement) }}%</td>
+                <td class="text-right font-mono">{{ p.public_score | score }}</td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
       </div>
-    </div>
+    </section>
     {% endif %}
   </div>
 
-  <div class="col-lg-4">
-    <div class="card mb-4">
-      <div class="card-header">Details</div>
-      <ul class="list-group list-group-flush small">
-        <li class="list-group-item d-flex justify-content-between"><span>Seed</span><span>{{ rec.seed if rec.seed is not none else "-" }}</span></li>
-        <li class="list-group-item d-flex justify-content-between"><span>Idea issue</span><span>{{ rec.idea_issue or "-" }}</span></li>
-        <li class="list-group-item">
-          <div class="text-secondary mb-1">Tags</div>
-          {% for tag in rec.tags %}<span class="badge text-bg-dark border me-1">{{ tag }}</span>{% else %}-{% endfor %}
-        </li>
-        <li class="list-group-item">
-          <div class="text-secondary mb-1">Parents</div>
-          {% for parent in rec.parents %}<div><a href="/experiments/{{ parent }}" class="font-monospace">{{ parent }}</a></div>{% else %}-{% endfor %}
-        </li>
-        <li class="list-group-item">
-          <div class="text-secondary mb-1">Components</div>
-          {% for comp in rec.components %}
-          <div>
-            <a href="/experiments/{{ comp.id }}" class="font-monospace">{{ comp.id }}</a>
-            <span class="text-secondary">weight {{ comp.weight }}{% if comp.temperature != 1.0 %}, T {{ comp.temperature }}{% endif %}</span>
-          </div>
-          {% else %}-{% endfor %}
-        </li>
-      </ul>
-    </div>
+  <div class="min-w-0 space-y-6">
+    <section class="card card-border bg-base-100">
+      <div class="card-body">
+        <h2 class="card-title">Details</h2>
+        <ul class="divide-y divide-base-content/10">
+          <li class="fact"><span>Seed</span><span>{{ rec.seed if rec.seed is not none else "-" }}</span></li>
+          <li class="fact"><span>Idea issue</span><span>{{ rec.idea_issue or "-" }}</span></li>
+          <li class="py-2">
+            <div class="mb-1 text-base-content/70">Tags</div>
+            <div class="flex flex-wrap gap-1">
+              {% for tag in rec.tags %}<span class="badge badge-soft badge-sm whitespace-nowrap">{{ tag }}</span>{% else %}-{% endfor %}
+            </div>
+          </li>
+          <li class="py-2">
+            <div class="mb-1 text-base-content/70">Parents</div>
+            {% for parent in rec.parents %}<div class="break-words">{{ experiment_link(parent) }}</div>{% else %}-{% endfor %}
+          </li>
+          <li class="py-2">
+            <div class="mb-1 text-base-content/70">Components</div>
+            {% for comp in rec.components %}
+            <div class="break-words">
+              {{ experiment_link(comp.id) }}
+              <span class="text-base-content/70">weight {{ comp.weight }}{% if comp.temperature != 1.0 %}, T {{ comp.temperature }}{% endif %}</span>
+            </div>
+            {% else %}-{% endfor %}
+          </li>
+        </ul>
+      </div>
+    </section>
 
-    <div class="card mb-4">
-      <div class="card-header">Cross-validation</div>
-      <div class="card-body small">
+    <section class="card card-border bg-base-100">
+      <div class="card-body">
+        <h2 class="card-title">Cross-validation</h2>
         {% if cv %}
-        <table class="table table-sm mb-3">
-          <tbody>
-            <tr><th scope="row">Macro-F1</th><td class="text-end font-monospace">{{ cv.macro_f1 | score }}</td></tr>
-            <tr><th scope="row">Accuracy</th><td class="text-end font-monospace">{{ cv.accuracy | score }}</td></tr>
-          </tbody>
-        </table>
-        <div class="row g-3">
-          <div class="col-6">
-            <table class="table table-sm mb-0">
-              <thead><tr><th>User</th><th class="text-end">F1</th></tr></thead>
-              <tbody>
-                {% for user, value in cv.per_user.items() | sort %}
-                <tr><td>{{ user }}</td><td class="text-end font-monospace">{{ value | score }}</td></tr>
-                {% endfor %}
-              </tbody>
-            </table>
-          </div>
-          <div class="col-6">
-            <table class="table table-sm mb-0">
-              <thead><tr><th>K</th><th class="text-end">F1</th></tr></thead>
-              <tbody>
-                {% for k, value in cv.per_k.items() | sort %}
-                <tr><td>{{ k }}</td><td class="text-end font-monospace">{{ value | score }}</td></tr>
-                {% endfor %}
-              </tbody>
-            </table>
-          </div>
+        <ul class="divide-y divide-base-content/10">
+          <li class="fact"><span>Macro-F1</span><span class="font-mono">{{ cv.macro_f1 | score }}</span></li>
+          <li class="fact"><span>Accuracy</span><span class="font-mono">{{ cv.accuracy | score }}</span></li>
+        </ul>
+        <div class="grid grid-cols-2 items-start gap-4">
+          {{ score_table("User", cv.per_user) }}
+          {{ score_table("K", cv.per_k) }}
         </div>
         {% else %}
-        <span class="text-secondary">No cv.json for this experiment.</span>
+        <p class="text-base-content/70">No cv.json for this experiment.</p>
         {% endif %}
       </div>
-    </div>
+    </section>
 
     {% if bench %}
     {% set c = bench.comparison %}
-    <div class="card mb-4">
-      <div class="card-header d-flex justify-content-between align-items-center">
-        <span>vs {{ "runner-up" if bench.is_leader else "best CV" }}</span>
-        {% set colours = {"better": "success", "tie": "secondary", "worse": "danger"} %}
-        <span class="badge bg-{{ colours[c.verdict] }}">{{ c.verdict }}</span>
-      </div>
-      <div class="card-body small">
-        <p class="mb-2">
-          <a href="/experiments/{{ bench.other }}" class="font-monospace">{{ bench.other }}</a><br>
+    <section class="card card-border bg-base-100">
+      <div class="card-body">
+        <div class="flex items-center justify-between">
+          <h2 class="card-title">vs {{ "runner-up" if bench.is_leader else "best CV" }}</h2>
+          {{ compare_badge(c.verdict) }}
+        </div>
+        <p class="break-words">
+          {{ experiment_link(bench.other) }}<br>
           This one wins on <strong>{{ c.wins }} of {{ c.per_user | length }}</strong> users. CV gap
-          <span class="font-monospace">{{ "%+.4f" | format(c.delta) }}</span>, 95% interval
-          <span class="font-monospace">{{ "%+.4f" | format(c.ci[0]) }} .. {{ "%+.4f" | format(c.ci[1]) }}</span>.
+          <span class="font-mono">{{ "%+.4f" | format(c.delta) }}</span>, 95% interval
+          <span class="font-mono">{{ "%+.4f" | format(c.ci[0]) }} .. {{ "%+.4f" | format(c.ci[1]) }}</span>.
         </p>
-        <table class="table table-sm mb-2">
-          <thead><tr><th>User</th><th class="text-end">This</th><th class="text-end">Other</th><th class="text-end">Diff</th></tr></thead>
-          <tbody>
-            {% for user, (mine, theirs) in c.per_user.items() %}
-            <tr>
-              <td>{{ user }}</td>
-              <td class="text-end font-monospace">{{ mine | score }}</td>
-              <td class="text-end font-monospace">{{ theirs | score }}</td>
-              <td class="text-end font-monospace {{ 'text-success' if mine > theirs else ('text-danger' if mine < theirs else '') }}">{{ "%+.4f" | format(mine - theirs) }}</td>
-            </tr>
-            {% endfor %}
-          </tbody>
-        </table>
-        <p class="text-secondary mb-0">
+        <div class="overflow-x-auto">
+          <table class="table table-sm">
+            <thead><tr><th>User</th><th class="text-right">This</th><th class="text-right">Other</th><th class="text-right">Diff</th></tr></thead>
+            <tbody>
+              {% for user, (mine, theirs) in c.per_user.items() %}
+              <tr>
+                <td>{{ user }}</td>
+                <td class="text-right font-mono">{{ mine | score }}</td>
+                <td class="text-right font-mono">{{ theirs | score }}</td>
+                <td class="text-right font-mono {{ 'text-success' if mine > theirs else ('text-error' if mine < theirs else '') }}">{{ "%+.4f" | format(mine - theirs) }}</td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        <p class="text-base-content/70">
           Paired bootstrap over users and their windows (<code>g3 compare</code>). "tie" means the
           interval includes 0: the CV gap is within noise, and the public leaderboard cannot settle it either.
         </p>
       </div>
-    </div>
+    </section>
     {% endif %}
 
-    <div class="card">
-      <div class="card-header">Weights</div>
-      <div class="card-body small">
+    <section class="card card-border bg-base-100">
+      <div class="card-body">
+        <h2 class="card-title">Weights</h2>
         {% if weight_files %}
-        <table class="table table-sm mb-0">
-          <thead><tr><th>File</th><th class="text-end">MB</th><th>SHA-256</th></tr></thead>
-          <tbody>
-            {% for file in weight_files %}
-            <tr>
-              <td class="text-break">{{ file.name }}</td>
-              <td class="text-end font-monospace">{{ file.bytes | megabytes }}</td>
-              <td class="font-monospace">{{ file.sha256[:12] }}</td>
-            </tr>
-            {% endfor %}
-          </tbody>
-        </table>
+        <div class="overflow-x-auto">
+          <table class="table table-sm">
+            <thead><tr><th>File</th><th class="text-right">MB</th><th>SHA-256</th></tr></thead>
+            <tbody>
+              {% for file in weight_files %}
+              <tr>
+                <td class="break-all">{{ file.name }}</td>
+                <td class="text-right font-mono">{{ file.bytes | megabytes }}</td>
+                <td class="font-mono">{{ file.sha256[:12] }}</td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
         {% else %}
-        <span class="text-secondary">No weights uploaded.</span>
+        <p class="text-base-content/70">No weights uploaded.</p>
         {% endif %}
       </div>
-    </div>
+    </section>
   </div>
 </div>
 {% endblock %}

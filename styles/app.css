@@ -1,0 +1,21 @@
+/* The hub's stylesheet: Tailwind CSS + daisyUI. `npm run build` writes src/hub/static/app.css.
+   Only classes spelled out in full in the templates are included: write "badge-success",
+   never "badge-" ~ colour. */
+@import "tailwindcss" source(none);
+@source "../src/hub/templates";
+
+@plugin "daisyui" {
+  themes: dark --default;
+}
+
+@layer components {
+  /* Commands and messages to copy. */
+  .code-box {
+    @apply rounded-field border border-base-content/15 bg-base-300 p-3 text-sm break-all whitespace-pre-wrap;
+  }
+
+  /* Label and value on one line, in a divided list (Quota timing, Details). */
+  .fact {
+    @apply flex justify-between gap-4 py-2;
+  }
+}

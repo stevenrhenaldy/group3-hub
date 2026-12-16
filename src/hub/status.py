@@ -6,6 +6,7 @@ import functools
 import importlib.util
 import logging
 import sqlite3
+from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -249,14 +250,19 @@ def _has_inference(path: Path) -> bool:
     return any((path / "code").rglob("inference*.py"))
 
 
-def final_status(conn: sqlite3.Connection, snapshot: Snapshot) -> FinalStatus:
-    """The shortlist for the final two picks (best CV first) and what each one still needs."""
-    public = public_best_scores(conn, snapshot)
-    scored = sorted(
+def _shortlist(snapshot: Snapshot) -> list[tuple[float, str]]:
+    """(CV, id) of the FINAL_SHORTLIST best experiments, best first."""
+    return sorted(
         ((exp.cv["macro_f1"], exp_id) for exp_id, exp in snapshot.experiments.items()
          if (exp.cv or {}).get("macro_f1") is not None),
         key=lambda item: (-item[0], item[1]),
     )[:FINAL_SHORTLIST]
+
+
+def final_status(conn: sqlite3.Connection, snapshot: Snapshot) -> FinalStatus:
+    """The shortlist for the final two picks (best CV first) and what each one still needs."""
+    public = public_best_scores(conn, snapshot)
+    scored = _shortlist(snapshot)
     candidates = []
     leader = snapshot.experiments[scored[0][1]] if scored else None
     for f1, exp_id in scored:
@@ -299,3 +305,55 @@ def final_status(conn: sqlite3.Connection, snapshot: Snapshot) -> FinalStatus:
         agreement=agreement,
         deadline=snapshot.team.final_deadline,
     )
+
+
+# --------------------------------------------------------------------------- waiting on
+
+
+@dataclass(frozen=True)
+class MissingWeights:
+    """A model without weights.json in the registry."""
+    id: str
+    cv_macro_f1: float | None
+    uploaded: bool  # the files are in R2, only the PR with weights.json is missing
+
+
+@dataclass(frozen=True)
+class MemberTodo:
+    """What the team is waiting for from one member."""
+    member: str
+    needed: list[MissingWeights]  # used by the final shortlist: upload these first
+    other: list[MissingWeights]  # the member's other models
+    unlinked: int  # submissions not linked to a merged experiment
+
+
+def waiting_on(conn: sqlite3.Connection, snapshot: Snapshot) -> list[MemberTodo]:
+    """Members with something left to do; those holding up the final shortlist come first."""
+    needed = {model for _, exp_id in _shortlist(snapshot) for model in missing_weights(snapshot, exp_id)}
+    models = needed | {
+        exp_id for exp_id, exp in snapshot.experiments.items()
+        if exp.record.kind == "model" and missing_weights(snapshot, exp_id)
+    }
+    unlinked = Counter(
+        row.member for row in db.list_submissions(conn)
+        if row.member and row.status == "COMPLETE" and row.exp_id not in snapshot.experiments
+    )
+
+    by_owner: dict[str, list[MissingWeights]] = {}
+    for model_id in models:
+        exp = snapshot.experiments.get(model_id)  # None: an ensemble's component that is not merged
+        by_owner.setdefault(model_id.split("-", 1)[0], []).append(MissingWeights(
+            id=model_id, cv_macro_f1=(exp.cv or {}).get("macro_f1") if exp else None,
+            uploaded=bool(db.list_weights(conn, model_id)),
+        ))
+
+    todos = []
+    for member in by_owner.keys() | unlinked.keys():
+        missing = sorted(by_owner.get(member, []), key=lambda m: (-(m.cv_macro_f1 or 0.0), m.id))
+        todos.append(MemberTodo(
+            member=member,
+            needed=[m for m in missing if m.id in needed],
+            other=[m for m in missing if m.id not in needed],
+            unlinked=unlinked[member],
+        ))
+    return sorted(todos, key=lambda t: (-len(t.needed), -len(t.other), -t.unlinked, t.member))

@@ -9,7 +9,7 @@ Routes (behaviour per docs/ARCHITECTURE.md):
 
 POST /api/v1/auth/device              (no token) start a GitHub device login for `g3 auth`
        -> DeviceStartOut {device_code, user_code, verification_uri, expires_in, interval}
-       503 when GitHub login is not configured; 502 when GitHub refuses (str(OAuthError))
+       503 when GitHub login is not configured; 400 when GitHub refuses (str(OAuthError))
 POST /api/v1/auth/device/token        (no token) body {device_code, label}: poll it
        -> {"status": "pending" | "slow_down"} until the member approves on GitHub, then
           {"status": "ok", "member", "token"}: a new hub token labelled "g3 auth on <label>"
@@ -295,7 +295,8 @@ async def device_start(settings: SettingsDep) -> DeviceStartOut:
     try:
         start = await auth.github_device_start(settings)
     except auth.OAuthError as exc:
-        raise HTTPException(502, detail=str(exc)) from exc
+        # Not 502: Cloudflare replaces the body of a 502, so the member would not see why.
+        raise HTTPException(400, detail=str(exc)) from exc
     return DeviceStartOut(**asdict(start))
 
 

@@ -8,7 +8,8 @@ different models of similar quality agree on roughly 95%.
 Public interface:
 
     MIN_AGREEMENT = 0.995   the best bundle must agree on at least this share of rows ...
-    MIN_MARGIN = 0.01       ... and beat the runner-up by at least this much
+    MIN_MARGIN = 0.01       ... and beat the runner-up by at least this much, unless it is the
+                            only bundle that agrees on every row
 
     parse_labels(text, filenames) -> str
         A submission CSV (`filename,label`) -> one digit per test file in `filenames` order.
@@ -95,6 +96,9 @@ def best_match(labels: str, candidates: Mapping[str, np.ndarray]) -> Match | Non
         return None
     best, exp_id = scores[0]
     runner_up = scores[1][0] if len(scores) > 1 else 0.0
-    if best < MIN_AGREEMENT or best - runner_up < MIN_MARGIN:
+    # An exact copy of one bundle is certain, however similar the next one is (soups that share
+    # runs agree on over 99%). Two identical bundles stay ambiguous.
+    exact = best == 1.0 and runner_up < 1.0
+    if not exact and (best < MIN_AGREEMENT or best - runner_up < MIN_MARGIN):
         return None
     return Match(exp_id=exp_id, agreement=best)

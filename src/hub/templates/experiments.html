@@ -1,83 +1,87 @@
 {% extends "base.html" %}
-{% from "macros.html" import verdict_badge with context %}
+{% from "macros.html" import experiment_link, verdict_badge with context %}
 {% block title %}Experiments{% endblock %}
 {% block content %}
-<h1 class="h3 mb-4">Experiments</h1>
+<h1 class="mb-6 text-2xl font-semibold">Experiments</h1>
 
-<form method="get" action="/experiments" class="row g-2 align-items-end mb-4">
-  <div class="col-sm-2">
-    <label for="owner" class="form-label small">Owner</label>
-    <select id="owner" name="owner" class="form-select form-select-sm">
+<form method="get" action="/experiments" class="mb-6 flex flex-wrap items-end gap-3">
+  <div>
+    <label for="owner" class="mb-1 block text-sm">Owner</label>
+    <select id="owner" name="owner" class="select select-sm w-40">
       <option value="">All</option>
       {% for name in owners %}
       <option value="{{ name }}"{% if name == owner %} selected{% endif %}>{{ name }}</option>
       {% endfor %}
     </select>
   </div>
-  <div class="col-sm-3">
-    <label for="tag" class="form-label small">Tag</label>
-    <input id="tag" name="tag" type="text" class="form-control form-control-sm" value="{{ tag }}">
+  <div>
+    <label for="tag" class="mb-1 block text-sm">Tag</label>
+    <input id="tag" name="tag" type="text" class="input input-sm w-40" value="{{ tag }}">
   </div>
-  <div class="col-sm-3">
-    <label for="kind" class="form-label small">Kind</label>
-    <select id="kind" name="kind" class="form-select form-select-sm">
+  <div>
+    <label for="kind" class="mb-1 block text-sm">Kind</label>
+    <select id="kind" name="kind" class="select select-sm w-40">
       <option value="">All</option>
       {% for option in ["model", "ensemble"] %}
       <option value="{{ option }}"{% if option == kind %} selected{% endif %}>{{ option }}</option>
       {% endfor %}
     </select>
   </div>
-  <div class="col-sm-2">
-    <label for="sort" class="form-label small">Rank by</label>
-    <select id="sort" name="sort" class="form-select form-select-sm">
+  <div>
+    <label for="sort" class="mb-1 block text-sm">Rank by</label>
+    <select id="sort" name="sort" class="select select-sm w-40">
       <option value="cv"{% if sort == "cv" %} selected{% endif %}>CV macro-F1</option>
       <option value="public"{% if sort == "public" %} selected{% endif %}>Public score</option>
     </select>
   </div>
-  <div class="col-sm-1 text-nowrap">
+  <div class="flex gap-2">
     <button type="submit" class="btn btn-sm btn-primary">Apply</button>
-    <a href="/experiments" class="btn btn-sm btn-outline-secondary">Reset</a>
+    <a href="/experiments" class="btn btn-sm btn-soft">Reset</a>
   </div>
 </form>
 
-<div class="table-responsive">
-  <table class="table table-sm table-hover align-middle">
-    <thead>
-      <tr>
-        <th class="text-end">#</th>
-        <th>Id</th>
-        <th>Owner</th>
-        <th>Kind</th>
-        <th class="text-end"><a href="?{{ request.query_params | merge_query(sort='cv') }}">CV macro-F1{% if sort == "cv" %} ▼{% endif %}</a></th>
-        <th class="text-end"><a href="?{{ request.query_params | merge_query(sort='public') }}">Public best{% if sort == "public" %} ▼{% endif %}</a></th>
-        <th class="text-end">Params (M)</th>
-        <th>Verdict</th>
-        <th>Tags</th>
-        <th>Conclusion</th>
-      </tr>
-    </thead>
-    <tbody>
-      {% for exp in rows %}
-      <tr>
-        <td class="text-end text-secondary">{{ loop.index }}</td>
-        <td><a href="/experiments/{{ exp.id }}" class="font-monospace">{{ exp.id }}</a></td>
-        <td>{{ exp.owner }}</td>
-        <td>{{ exp.kind }}</td>
-        <td class="text-end font-monospace">{{ exp.cv_macro_f1 | score }}</td>
-        <td class="text-end font-monospace">{{ exp.public_best | score }}</td>
-        <td class="text-end font-monospace">{{ exp.params | millions }}</td>
-        <td>{{ verdict_badge(exp.verdict) }}</td>
-        <td>
-          {% for tag in exp.tags %}
-          <span class="badge text-bg-dark border">{{ tag }}</span>
+<div class="card card-border bg-base-100">
+  <div class="card-body">
+    <div class="overflow-x-auto">
+      <table class="table table-sm">
+        <thead>
+          <tr>
+            <th class="text-right">#</th>
+            <th>Id</th>
+            <th>Owner</th>
+            <th>Kind</th>
+            <th class="text-right"><a class="link link-hover" href="?{{ request.query_params | merge_query(sort='cv') }}">CV macro-F1{% if sort == "cv" %} ▼{% endif %}</a></th>
+            <th class="text-right"><a class="link link-hover" href="?{{ request.query_params | merge_query(sort='public') }}">Public best{% if sort == "public" %} ▼{% endif %}</a></th>
+            <th class="text-right">Params (M)</th>
+            <th>Verdict</th>
+            <th>Tags</th>
+            <th>Conclusion</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for exp in rows %}
+          <tr class="hover:bg-base-200">
+            <td class="text-right text-base-content/70">{{ loop.index }}</td>
+            <td class="min-w-48">{{ experiment_link(exp.id) }}</td>
+            <td>{{ exp.owner }}</td>
+            <td>{{ exp.kind }}</td>
+            <td class="text-right font-mono">{{ exp.cv_macro_f1 | score }}</td>
+            <td class="text-right font-mono">{{ exp.public_best | score }}</td>
+            <td class="text-right font-mono">{{ exp.params | millions }}</td>
+            <td>{{ verdict_badge(exp.verdict) }}</td>
+            <td>
+              <div class="flex flex-wrap gap-1">
+                {% for tag in exp.tags %}<span class="badge badge-soft badge-sm whitespace-nowrap">{{ tag }}</span>{% endfor %}
+              </div>
+            </td>
+            <td class="min-w-64">{{ exp.conclusion }}</td>
+          </tr>
+          {% else %}
+          <tr><td colspan="10" class="text-base-content/70">No experiments match.</td></tr>
           {% endfor %}
-        </td>
-        <td class="small">{{ exp.conclusion }}</td>
-      </tr>
-      {% else %}
-      <tr><td colspan="10" class="text-secondary">No experiments match.</td></tr>
-      {% endfor %}
-    </tbody>
-  </table>
+        </tbody>
+      </table>
+    </div>
+  </div>
 </div>
 {% endblock %}

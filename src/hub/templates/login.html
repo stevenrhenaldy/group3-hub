@@ -1,24 +1,26 @@
 {% extends "base.html" %}
 {% block title %}Sign in{% endblock %}
 {% block content %}
-<div class="mx-auto text-center" style="max-width: 26rem;">
-  <h1 class="h3 mb-3">Group 3 hub</h1>
-  <p class="text-secondary">Sign in with the GitHub account listed for you in team.yaml.</p>
+<div class="mx-auto max-w-md py-12 text-center">
+  <h1 class="mb-3 text-2xl font-semibold">Group 3 hub</h1>
+  <p class="mb-6 text-base-content/70">Sign in with the GitHub account listed for you in team.yaml.</p>
   {% if github_enabled %}
-  <a class="btn btn-lg btn-light w-100" href="/auth/start?next={{ next_url | urlencode }}">Sign in with GitHub</a>
+  <a class="btn btn-lg btn-block btn-primary" href="/auth/start?next={{ next_url | urlencode }}">Sign in with GitHub</a>
   {% else %}
   <div class="alert alert-warning">Login is not configured on this server.</div>
   {% endif %}
 
   {% if dev_members %}
-  <div class="card mt-4 text-start">
-    <div class="card-header small">Development login (enabled on this server only)</div>
-    <div class="list-group list-group-flush">
-      {% for name in dev_members %}
-      <a class="list-group-item list-group-item-action" href="/dev-login?member={{ name | urlencode }}">{{ name }}</a>
-      {% endfor %}
+  <section class="card card-border mt-6 bg-base-100 text-left">
+    <div class="card-body">
+      <h2 class="card-title">Development login (enabled on this server only)</h2>
+      <ul class="menu w-full">
+        {% for name in dev_members %}
+        <li><a href="/dev-login?member={{ name | urlencode }}">{{ name }}</a></li>
+        {% endfor %}
+      </ul>
     </div>
-  </div>
+  </section>
   {% endif %}
 </div>
 {% endblock %}

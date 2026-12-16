@@ -134,3 +134,40 @@ def test_final_status_flags_models_over_the_parameter_limit(conn, registry, fake
     record_path.write_text(yaml.safe_dump(record))
     by_id = {c.id: c for c in status.final_status(conn, registry.load()).candidates}
     assert by_id["bob-001-other"].over_limit and not by_id["alice-001-base"].over_limit
+
+
+# ------------------------------------------------------------------ waiting on
+
+
+def _todos(conn, snapshot) -> dict[str, status.MemberTodo]:
+    return {t.member: t for t in status.waiting_on(conn, snapshot)}
+
+
+def test_waiting_on_lists_weights_the_shortlist_needs_and_unlinked_submissions(conn, registry):
+    db.upsert_submissions(conn, [_row(1, None), _row(2, "bob-001-other"), _row(3, None, "ERROR")])
+    todos = _todos(conn, registry.snapshot)
+    # alice-001-base has its weights; alice-002-ens waits for bob's model, not for alice.
+    assert [m.id for m in todos["bob"].needed] == ["bob-001-other"]
+    assert todos["bob"].other == [] and not todos["bob"].needed[0].uploaded
+    assert sum(t.unlinked for t in todos.values()) == 1  # linked and failed ones do not count
+    assert all(not t.needed for name, t in todos.items() if name != "bob")
+
+
+def test_waiting_on_puts_models_outside_the_shortlist_in_other(conn, registry, monkeypatch):
+    monkeypatch.setattr(status, "FINAL_SHORTLIST", 0)
+    bob = _todos(conn, registry.snapshot)["bob"]
+    assert bob.needed == [] and [m.id for m in bob.other] == ["bob-001-other"]
+
+
+def test_waiting_on_knows_when_only_the_weights_json_pr_is_missing(conn, registry):
+    db.record_weight(conn, db.WeightRow(
+        key="weights/bob/bob-001-other/x/m.pt", exp_id="bob-001-other", member="bob", name="m.pt",
+        sha256="a" * 64, bytes=1, uploaded_at=db.utcnow()))
+    assert _todos(conn, registry.snapshot)["bob"].needed[0].uploaded
+
+
+def test_waiting_on_is_empty_once_everything_is_done(conn, registry, fake_registry):
+    folder = fake_registry / "results"
+    (folder / "bob" / "bob-001-other" / "weights.json").write_text(
+        (folder / "alice" / "alice-001-base" / "weights.json").read_text())
+    assert status.waiting_on(conn, registry.load()) == []

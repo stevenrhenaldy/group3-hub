@@ -27,6 +27,21 @@ set `HUB_BACKGROUND_TASKS=true` to sync the registry and Kaggle for real. With
 `HUB_DEV_LOGIN=true`, `/dev-login?member=<name>` signs you in without GitHub. Never use that
 setting anywhere public.
 
+### Styles
+
+The pages use [daisyUI](https://daisyui.com) (Tailwind CSS), built into one file with Node 20+:
+
+```bash
+npm ci
+npm run build   # writes src/hub/static/app.css (not in git; the Docker build makes its own)
+npm run watch   # the same, again after every template change
+```
+
+Without that file the pages work but look unstyled. Write class names in full in the templates
+(`badge-success`, not `badge-{{ colour }}`), or the build leaves them out.
+
+### Run locally
+
 Run the app (the registry package must be importable and `G3_REPO` must point at the clone):
 
 ```bash

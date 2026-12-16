@@ -27,7 +27,7 @@ members' browser ──GitHub login─▶  /*  (pages)├─ FastAPI app (hub.ma
   submission order) from the registry clone: `PYTHONPATH=$HUB_REGISTRY_DIR/src` and
   `G3_REPO=$HUB_REGISTRY_DIR`. After each registry pull the g3 caches are cleared so
   `team.yaml` / records are re-read. Changes to g3 *code* need a container restart.
-- **Python 3.12**, FastAPI, Jinja2 + Bootstrap 5 (CDN), stdlib `sqlite3` (no ORM),
+- **Python 3.12**, FastAPI, Jinja2 + daisyUI (CSS built with npm, no JS framework), stdlib `sqlite3` (no ORM),
   `httpx` (GitHub OAuth), `boto3` (R2), `kaggle` (Kaggle API), `pydantic-settings`.
 
 ## Modules (src/hub)
@@ -78,7 +78,8 @@ The **experiment** comes from the first rule that finds one (`linked_by`):
    downloads the submitted file once (at most 10 per sync, failures retried next sync),
    caches its labels in `submission_files`, and compares them with `argmax(test_logits)` of
    every merged bundle. It links when the best bundle agrees on ≥ 99.5% of the test rows and
-   beats the runner-up by ≥ 1 point (different models agree ~95%). Re-run from the cache
+   beats the runner-up by ≥ 1 point (different models agree ~95%), or when it is the only
+   bundle that agrees on every row (soups sharing runs agree on > 99%). Re-run from the cache
    every sync, so a bundle merged later still gets its submissions.
 4. `member`: still nothing: the submitter (or an admin, also for unattributed ones) is
    asked on `/submissions` which experiment it is, shown with its public score. The answer
@@ -93,7 +94,7 @@ member (`None` = unattributed), fed to `g3.quota.decide`.
 
 | Method & path | Purpose |
 |---|---|
-| `POST /api/v1/auth/device` | (no token) start a GitHub device login for `g3 auth` → `{device_code, user_code, verification_uri, expires_in, interval}` |
+| `POST /api/v1/auth/device` | (no token) start a GitHub device login for `g3 auth` → `{device_code, user_code, verification_uri, expires_in, interval}`; 400 with GitHub's reason when it refuses (not 502: Cloudflare hides those bodies) |
 | `POST /api/v1/auth/device/token` | (no token) `{device_code, label}` → `{status: pending / slow_down}`, then `{status: ok, member, token}`; 403 if the GitHub account is not in `team.yaml` |
 | `GET /api/v1/me` | `{member, is_admin}` |
 | `GET /api/v1/quota` | today's quota from the DB (synced) for the caller |
@@ -143,7 +144,9 @@ submit are not atomic: two members submitting in the same second could both pass
 predictions filed under another name) · `/submissions` (+ `POST
 /submissions/{ref}/experiment`, rule 4) · `/final` (shortlist for the two final picks: CV,
 `g3 compare` vs #1, weights in R2, inference script, parameter limit, who must upload what,
-test-prediction agreement, countdown to `team.yaml` `final_deadline`) · `/me` (tokens) ·
+test-prediction agreement, countdown to `team.yaml` `final_deadline`) · `/waiting` (per member:
+weights to upload, the shortlist's first, and unlinked submissions, with a reminder to copy into the
+team chat; the dashboard reminds each member of their own) · `/me` (tokens) ·
 `/login` · `/auth/callback` · `/logout`. Non-members get a 403 page.
 
 ## CLI login (`g3 auth`, GitHub device flow)

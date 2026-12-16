@@ -161,13 +161,13 @@ def test_device_start_without_github_app_is_503(settings, registry):
     assert response.status_code == 503
 
 
-def test_device_start_failure_is_502(client, monkeypatch):
+def test_device_start_failure_is_400_so_cloudflare_keeps_the_message(client, monkeypatch):
     async def start(settings):
         raise OAuthError("Device login is not enabled for the hub's GitHub app. Ask an admin.")
 
     monkeypatch.setattr(auth, "github_device_start", start)
     response = client.post("/api/v1/auth/device")
-    assert response.status_code == 502
+    assert response.status_code == 400
     assert "not enabled" in response.json()["detail"]
 
 

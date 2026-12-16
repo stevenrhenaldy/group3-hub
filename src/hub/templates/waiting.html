@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% from "macros.html" import experiment_link with context %}
+{% block title %}Waiting on{% endblock %}
+
+{% macro weights_list(models) -%}
+<ul class="space-y-2">
+  {% for m in models %}
+  <li class="break-words">
+    {% if m.cv_macro_f1 is none %}<span class="font-mono">{{ m.id }}</span>
+    <span class="text-base-content/70">bundle not merged yet</span>
+    {% else %}{{ experiment_link(m.id) }}
+    <span class="text-base-content/70">CV {{ m.cv_macro_f1 | score }}</span>{% endif %}
+    {% if m.uploaded %}
+    <div class="text-info">Uploaded. Only the PR with its <code>weights.json</code> is missing.</div>
+    {% endif %}
+  </li>
+  {% endfor %}
+</ul>
+{%- endmacro %}
+
+{% block content %}
+<h1 class="mb-2 text-2xl font-semibold">Waiting on</h1>
+<p class="mb-6 text-sm text-base-content/70">
+  What each member still has to do. Weights that are not uploaded exist only on their owner's computer.
+</p>
+
+<section class="card card-border mb-6 bg-base-100">
+  <div class="card-body">
+    <h2 class="card-title">How to upload weights</h2>
+    <ol class="list-decimal space-y-1 pl-5">
+      <li><code>git switch main &amp;&amp; git pull</code>, then <code>git switch -c &lt;you&gt;/weights-&lt;id&gt;</code></li>
+      <li><code>g3 upload &lt;id&gt; &lt;weight files&gt;</code>, with the files that produce <code>test_logits</code>
+        (run <code>g3 auth</code> first if it says you are not signed in)</li>
+      <li>Commit the new <code>results/&lt;you&gt;/&lt;id&gt;/weights.json</code>, push, and open a PR. Never commit the
+        weight files themselves.</li>
+    </ol>
+  </div>
+</section>
+
+{% for todo in todos %}
+<section class="card card-border mb-4 bg-base-100{% if todo.member == member %} border-warning{% endif %}" id="{{ todo.member }}">
+  <div class="card-body">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <h2 class="card-title">{{ todo.member }}{% if todo.member == member %} (you){% endif %}</h2>
+      {% if todo.needed %}<span class="badge badge-warning">{{ todo.needed | length }} needed for the final</span>{% endif %}
+    </div>
+    {% if todo.needed %}
+    <h3 class="font-semibold">Upload first: weights of our best models</h3>
+    {{ weights_list(todo.needed) }}
+    <details class="my-2">
+      <summary class="cursor-pointer">Reminder to paste in the team chat</summary>
+      <div class="code-box my-2" id="reminder-{{ todo.member }}">Hi {{ todo.member }}! These models are among our best, but we can't pick them for the final until their weights are uploaded:
+{% for m in todo.needed %}- {{ m.id }}{% if m.uploaded %} (uploaded, only the weights.json PR is missing){% endif %}
+{% endfor %}How to do it: {{ base_url }}/waiting#{{ todo.member }}</div>
+      <button type="button" class="btn btn-sm btn-primary" data-copy="reminder-{{ todo.member }}">Copy</button>
+    </details>
+    {% endif %}
+    {% if todo.unlinked %}
+    <p>
+      <a class="link link-info link-hover" href="/submissions?member={{ todo.member }}">{{ todo.unlinked }} submission{{ "" if todo.unlinked == 1 else "s" }}</a>
+      not linked to an experiment.
+    </p>
+    {% endif %}
+    {% if todo.other %}
+    <details>
+      <summary class="cursor-pointer">{{ todo.other | length }} other model{{ "" if todo.other | length == 1 else "s" }} without weights (less urgent)</summary>
+      <div class="mt-2">{{ weights_list(todo.other) }}</div>
+    </details>
+    {% endif %}
+  </div>
+</section>
+{% else %}
+<div class="alert alert-success alert-soft">Nothing. Every model has its weights and every submission has its experiment.</div>
+{% endfor %}
+{% endblock %}
